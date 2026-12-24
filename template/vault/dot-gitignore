@@ -1,0 +1,27 @@
+# Working state
+/wiki/.state/op-lock.json
+/wiki/.state/ledger.lock
+/wiki/.state/tx/
+/wiki/.state/queue/
+/wiki/.state/.*.tmp
+/.work/
+/.llm-wiki/backup/
+
+# Sources that are not text. The ledger, wiki/.state/sources.json, says what belongs here.
+/raw/**/*.[pP][dD][fF]
+/raw/**/*.[pP][nN][gG]
+/raw/**/*.[jJ][pP][gG]
+/raw/**/*.[jJ][pP][eE][gG]
+/raw/**/*.[gG][iI][fF]
+/raw/**/*.[wW][eE][bB][pP]
+
+# Changes every time somebody looks at it
+/.obsidian/workspace*.json
+/.obsidian/graph.json
+/.trash/
+
+# Personal
+/.claude/settings.local.json
+/.claude/scheduled_tasks.lock
+/CLAUDE.local.md
+.DS_Store

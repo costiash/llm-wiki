@@ -587,7 +587,10 @@ def test_the_recover_command(wiki: Wiki) -> None:
     assert (done.returncode, done.stderr) == (0, "")
     assert done.stdout == f"undid unfinished write abc: wiki/{YEAST}.md\n"
     assert "nothing to recover" in run(wiki.vault.root).stdout
-    lost = run(wiki.vault.root.parent)
+    assert "nothing to recover" in run(wiki.vault.root.parent).stdout
+    elsewhere = wiki.vault.root.parent / "elsewhere"
+    elsewhere.mkdir()
+    lost = run(elsewhere)
     assert (lost.returncode, lost.stdout) == (2, "")
     assert lost.stderr.startswith("llm-wiki: no wiki here")
 

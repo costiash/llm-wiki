@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from llm_wiki import state
+from llm_wiki.install import init
 from llm_wiki.state import Wiki
 
 CONFIG = "wiki_format: 1\nname: Bread\ntimezone: Asia/Tokyo\n"
@@ -18,6 +23,81 @@ SECTIONS = {
     "source": ("Summary", "Content", "Traces"),
     "derived": ("Question", "Factual grounding", "Synthesis", "Caveats"),
 }
+# Files that say something about `disableAllHooks`, and whether Claude Code then runs the hooks of the wiki. Measured
+# with the real one; test_live.py measures it again. "main" and "tree" are a git repository and a worktree of it; a lone
+# worktree has lost its repository.
+HOOKS: list[tuple[str, dict[str, bool], bool]] = [
+    ("git", {}, True),
+    ("git", {"user": True}, False),
+    ("git", {"user local": True}, True),
+    ("git", {"user": True, "user local": False}, False),
+    ("git", {"user": True, "wiki": False}, False),
+    ("git", {"user": False, "wiki": True}, False),
+    ("git", {"user": True, "wiki local": False}, True),
+    ("git", {"wiki": True, "wiki local": False}, True),
+    ("git", {"wiki local": True}, False),
+    ("git", {"main local": True}, False),
+    ("git", {"main local": True, "wiki local": False}, False),
+    ("git", {"main local": False, "wiki local": True}, True),
+    ("git", {"user": True, "main local": False}, True),
+    ("plain", {"main local": True}, True),
+    ("home", {"main local": True}, True),
+    ("home", {"main local": False, "wiki local": True}, False),
+    ("worktree", {"main local": True, "tree local": False}, False),
+    ("worktree", {"main local": False, "tree local": True}, True),
+    ("home worktree", {"main local": True, "tree local": True}, True),
+    ("bare worktree", {"main local": True, "tree local": True}, True),
+    ("bare worktree", {"main local": False, "wiki local": True}, False),
+    ("moved worktree", {"main local": True}, True),
+    ("moved worktree", {"tree local": True}, False),
+    ("lone worktree", {"tree local": True}, False),
+]
+
+
+class HookCase:
+    """A wiki in a project of this kind, in a home folder of its own, with these settings."""
+
+    def __init__(self, folder: Path, layout: str, says: dict[str, bool]) -> None:
+        main, tree = folder / "main", folder / "tree"
+        self.user = folder / "user"
+        self.home = main if "home" in layout else folder / "home"
+        for path in (self.user, self.home, main):
+            path.mkdir(parents=True, exist_ok=True)
+        bare = main / ".bare"
+        if "bare" in layout:
+            self._git(main, "init", "-q", "--separate-git-dir", str(bare))
+            self._git(main, "config", "core.bare", "true")
+        elif layout != "plain":
+            self._git(main, "init", "-q")
+        if "worktree" in layout:
+            blank = subprocess.run(["git", "mktree"], cwd=main, input="", capture_output=True, text=True, check=True)
+            start = self._git(main, "commit-tree", "-m", "Start", blank.stdout.strip())
+            self._git(main, "worktree", "add", "-q", str(tree), start)
+        else:
+            tree = main
+        if layout == "moved worktree":
+            tree = tree.rename(folder / "moved")
+        if layout == "lone worktree":
+            main = main.rename(folder / "gone")
+        project = main / "bakery" if layout == "home" else tree
+        project.mkdir(exist_ok=True)
+        with patch.dict(os.environ, HOME=str(self.home)):
+            init.write(init.plan(project, name="Bread"))
+        self.wiki = state.open_wiki(project)
+        places = {"user": self.user, "wiki": self.wiki.vault.root / ".claude", "main": main / ".claude",
+                  "tree": tree / ".claude"}
+        for name, value in says.items():
+            place, _, local = name.partition(" ")
+            path = places[place] / ("settings.local.json" if local else "settings.json")
+            path.parent.mkdir(exist_ok=True)
+            before = json.loads(path.read_text()) if path.exists() else {}
+            path.write_text(json.dumps({**before, "disableAllHooks": value}))
+
+    @staticmethod
+    def _git(folder: Path, *arguments: str) -> str:
+        done = subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x", *arguments], cwd=folder, check=True,
+                              capture_output=True, text=True)
+        return done.stdout.strip()
 
 
 def page(slug: str, *, body: str = "", extra: str = "", drop: str = "", **fields: str) -> str:

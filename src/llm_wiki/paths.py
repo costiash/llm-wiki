@@ -8,6 +8,8 @@ from pathlib import Path
 from llm_wiki.errors import WikiError
 
 CONFIG_NAME = "llm-wiki.yaml"
+TOOL_FOLDER = ".llm-wiki"
+PROGRAM = "llm-wiki.pyz"
 DERIVED_PREFIX = "derived-"
 # Files in wiki/ that are not pages. A page may still link to them.
 SYSTEM_PAGES = frozenset({"index", "log"})
@@ -20,6 +22,38 @@ class Vault:
     @property
     def config(self) -> Path:
         return self.root / CONFIG_NAME
+
+    @property
+    def charter(self) -> Path:
+        return self.root / "CHARTER.md"
+
+    @property
+    def guidance(self) -> Path:
+        return self.root / "guidance"
+
+    @property
+    def settings(self) -> Path:
+        return self.root / ".claude" / "settings.json"
+
+    @property
+    def tool(self) -> Path:
+        return self.root / TOOL_FOLDER
+
+    @property
+    def program(self) -> Path:
+        return self.tool / PROGRAM
+
+    @property
+    def launcher(self) -> Path:
+        return self.tool / "bin" / "llm-wiki"
+
+    @property
+    def installed(self) -> Path:
+        return self.tool / "installed.json"
+
+    @property
+    def raw(self) -> Path:
+        return self.root / "raw"
 
     @property
     def wiki(self) -> Path:
@@ -62,6 +96,14 @@ class Vault:
         return self.state / "ledger.lock"
 
     @property
+    def baseline(self) -> Path:
+        return self.state / "baseline.json"
+
+    @property
+    def queue(self) -> Path:
+        return self.state / "queue"
+
+    @property
     def transactions(self) -> Path:
         return self.state / "tx"
 
@@ -81,9 +123,23 @@ class Vault:
 
 
 def find_vault(start: Path) -> Vault:
-    """Return the vault that holds this folder."""
+    """Return the vault that holds this folder, or else the one vault directly inside it."""
     start = start.resolve()
     for folder in (start, *start.parents):
         if (folder / CONFIG_NAME).is_file():
             return Vault(folder)
-    raise WikiError(f"no wiki here: no {CONFIG_NAME} in {start} or any folder above it")
+    below = sorted(start.glob(f"*/{CONFIG_NAME}"))
+    if len(below) == 1:
+        return Vault(below[0].parent)
+    if below:
+        raise WikiError(f"there are several wikis in {start}; go into one of them first: "
+                        f"{', '.join(path.parent.name for path in below)}")
+    raise WikiError(f"no wiki here: no {CONFIG_NAME} in {start}, in a folder above it, or in one directly inside it")
+
+
+def own_vault() -> Vault | None:
+    """Return the vault this copy of the tool is installed in, or None if it runs from the clone."""
+    program = Path(__file__).resolve().parents[1]
+    if program.name == PROGRAM and program.parent.name == TOOL_FOLDER:
+        return Vault(program.parents[1])
+    return None

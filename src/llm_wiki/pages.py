@@ -40,7 +40,7 @@ def wikilinks(text: str) -> list[str]:
     """Return the page each link points to. Links in code, to a heading on the same page and to images do not count."""
     prose = "\n".join(
         _ESCAPE_OR_CODE_SPAN.sub(lambda match: "" if match[1] else match[0], line)
-        for line, code in _lines(text) if not code
+        for line, code in code_lines(text) if not code
     )
     found = []
     for embed, name, rest in _WIKILINK.findall(prose):
@@ -53,7 +53,7 @@ def wikilinks(text: str) -> list[str]:
     return found
 
 
-def _lines(text: str) -> Iterator[tuple[str, bool]]:
+def code_lines(text: str) -> Iterator[tuple[str, bool]]:
     """Yield each line and whether it belongs to a fenced code block, by the rules of CommonMark."""
     fence = ""
     containers: list[int] = []
@@ -148,14 +148,14 @@ class Page:
     def open_code_block(self) -> bool:
         """Whether a fenced code block runs on to the end of the page."""
         # One more line is code only if the block before it never closed.
-        return list(_lines(f"{self.body}\n"))[-1][1]
+        return list(code_lines(f"{self.body}\n"))[-1][1]
 
     @cached_property
     def sections(self) -> list[Section]:
         sections: list[Section] = []
         title: str | None = None
         lines: list[str] = []
-        for line, code in _lines(self.body):
+        for line, code in code_lines(self.body):
             heading = None if code else _title(line)
             if heading is not None:
                 if title is not None:
@@ -166,6 +166,19 @@ class Page:
         if title is not None:
             sections.append(Section(title, "\n".join(lines)))
         return sections
+
+
+def front_title(text: str) -> str | None:
+    """Return the title in the frontmatter of any Markdown file, if it has one."""
+    match = _FRONTMATTER.match(text)
+    try:
+        front = yamlio.load(match[1], plain=True) if match else None
+    except ValueError:
+        return None
+    title = front.get("title") if isinstance(front, dict) else None
+    if not isinstance(title, str) or title in {"~", "null"}:
+        return None
+    return " ".join(title.split()) or None
 
 
 def parse(slug: str, text: str) -> Page:

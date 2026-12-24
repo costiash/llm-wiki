@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 from llm_wiki._vendor import yaml
 
@@ -29,9 +29,16 @@ class _Loader(yaml.SafeLoader):  # type: ignore[misc]
         return super().construct_mapping(node, deep=deep)
 
 
-def load(text: str) -> object:
+class _PlainLoader(_Loader):
+    """Reads 1984 and 2024-01-01 as the text that is there."""
+
+    yaml_implicit_resolvers: ClassVar[dict[str, Any]] = {}
+
+
+def load(text: str, *, plain: bool = False) -> object:
+    """Return the data. With `plain`, every single value is a string."""
     try:
-        data: object = yaml.load(text, Loader=_Loader)  # _Loader is a SafeLoader
+        data: object = yaml.load(text, Loader=_PlainLoader if plain else _Loader)  # both are SafeLoaders
     except yaml.MarkedYAMLError as error:
         line = f"line {error.problem_mark.line + 1}: " if error.problem_mark else ""
         raise ValueError(f"{line}{error.problem or error.context}") from error

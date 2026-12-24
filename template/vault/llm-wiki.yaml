@@ -1,0 +1,13 @@
+# Settings of this wiki. This file is yours.
+# name, types and models are also written into files of the tool; `llm-wiki doctor` says when they differ.
+wiki_format: 1
+name: {{name}}
+timezone: local            # or a name such as Europe/Paris
+types:                     # kinds of pages that collect what several sources say; add your own
+  - {name: entity,      heading: Entities}
+  - {name: methodology, heading: Methodologies}
+  - {name: concept,     heading: Concepts}
+baseline: none             # none | declared  (declared: no answers are filed until you sign off the sources)
+models: {author: opus, verifier: sonnet}
+limits: {ask_minutes: 25, ingest_minutes: 60, verify_minutes: 10, ask_parallel: 3}
+tag_aliases_ok: []         # pairs of tags that may both stay, such as [colour, color]

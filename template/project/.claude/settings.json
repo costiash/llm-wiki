@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(/{{folder}}/raw/**)",
+      "Edit(/{{folder}}/raw/**)",
+      "Edit(/{{folder}}/wiki/**)",
+      "Edit(/{{folder}}/.claude/**)",
+      "Edit(/{{folder}}/.llm-wiki/**)",
+      "Edit(/{{folder}}/guidance/**)",
+      "Edit(/{{folder}}/CLAUDE.md)",
+      "Edit(/{{folder}}/CHARTER.md)",
+      "Edit(/{{folder}}/llm-wiki.yaml)"
+    ]
+  }
+}

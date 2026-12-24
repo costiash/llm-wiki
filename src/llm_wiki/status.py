@@ -1,0 +1,164 @@
+"""What state the wiki is in. Looks only; changes nothing and takes no lock."""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable
+from pathlib import Path
+
+from llm_wiki import pages, sources, state, tx
+from llm_wiki.errors import WikiError
+from llm_wiki.log import one_line
+from llm_wiki.paths import Vault
+from llm_wiki.state import Wiki
+
+SHOWN = 10  # names in one line; the text goes into Claude's context, which has a limit
+MAX_TEXT = 9000
+MISSING = "raw: missing"
+NEW = "Files in raw/ that were never added"
+
+
+def text(wiki: Wiki) -> str:
+    """Return a few lines for a person, and for Claude at the start of a session."""
+    lines = _or_damage(lambda _: [f'Wiki "{one_line(wiki.config.name)}": {_counts(wiki)}.'], wiki)
+    for part in (_broken, _waiting, last_lint, _queued, _baseline, _open_work, _changed_pages, _changed_sources):
+        lines += _or_damage(part, wiki)
+    shown = "\n".join(lines)
+    return shown if len(shown) <= MAX_TEXT else f"{shown[:MAX_TEXT]}\n(cut off)"
+
+
+def _or_damage(part: Callable[[Wiki], list[str]], wiki: Wiki) -> list[str]:
+    """One damaged file must not hide the rest."""
+    try:
+        return part(wiki)
+    except Exception as error:  # noqa: BLE001 - a session start always gets its text, whatever is in the files
+        return [f"Damaged: {describe(error)}"]
+
+
+def describe(error: Exception) -> str:
+    """Return one line about an error. The kind says more than the text of one that nobody expected."""
+    known = isinstance(error, (WikiError, OSError))
+    return one_line(str(error) if known else f"{type(error).__name__}: {error}")[:500]
+
+
+def broken_parts(vault: Vault) -> list[str]:
+    """Return the parts every wiki has that are missing here or cannot be opened."""
+    folders = [vault.raw, vault.wiki, vault.derived, vault.state, vault.guidance]
+    files = [vault.charter, vault.index, vault.log, vault.sources_ledger, vault.pages_ledger]
+    found = [path for path in folders if not (path.is_dir() and os.access(path, os.R_OK | os.X_OK))]
+    found += [path for path in files if not (path.is_file() and os.access(path, os.R_OK))]
+    found += [path for path in (vault.transactions, vault.queue) if path.exists() and not os.access(path, os.R_OK)]
+    return [path.relative_to(vault.root).as_posix() for path in found]
+
+
+def _broken(wiki: Wiki) -> list[str]:
+    found = broken_parts(wiki.vault)
+    return [f"Missing, or cannot be opened: {shorten(found)}. `llm-wiki doctor` says more."] if found else []
+
+
+def _counts(wiki: Wiki) -> str:
+    found = [wiki.schema.of_slug(slug) for slug in pages.files(wiki.vault)]
+    counts = [f"{sum(kind is of for of in found)} {kind.type}" for kind in wiki.schema.kinds]
+    odd = found.count(None)
+    return f"{len(found)} pages ({', '.join(counts)}{f', {odd} with a name of no type' if odd else ''})"
+
+
+def _waiting(wiki: Wiki) -> list[str]:
+    rows = sources.load(wiki.vault)
+    waiting = [source for source in rows if source.page is None]
+    return [f"Sources: {len(rows)} added, {len(waiting)} without a page yet."]
+
+
+def last_lint(wiki: Wiki) -> list[str]:
+    last = None
+    for line in (state.read_bytes(wiki.vault.ops_ledger) or b"").splitlines():
+        try:
+            record = json.loads(line)
+        except (ValueError, RecursionError):
+            raise WikiError(f"{wiki.vault.ops_ledger} holds a line that is not JSON") from None
+        if isinstance(record, dict) and record.get("kind") == "lint" and record.get("result") == "committed":
+            last = record.get("ended")
+    return [f"Last lint pass: {last or 'none yet'}."]
+
+
+def _queued(wiki: Wiki) -> list[str]:
+    count = sum(1 for _ in wiki.vault.queue.glob("*.json"))
+    return [f"Answers waiting to be filed: {count}."] if count else []
+
+
+def _baseline(wiki: Wiki) -> list[str]:
+    if wiki.config.baseline == "none" or wiki.vault.baseline.is_file():
+        return []
+    return ["Baseline: not declared yet, so no answers can be filed."]
+
+
+def _open_work(wiki: Wiki) -> list[str]:
+    lines = []
+    if current := state.holder(wiki.vault):
+        lines.append(f"In progress: {current}.")
+    if tx.unfinished(wiki.vault):
+        lines.append("A write is not finished: it is still running, or it was cut off. If it was cut off, the next "
+                     "command that writes undoes it.")
+    return lines
+
+
+def _changed_pages(wiki: Wiki) -> list[str]:
+    return [f"{what}: {shorten(names)}." for what, names in page_differences(wiki.vault)]
+
+
+def _changed_sources(wiki: Wiki) -> list[str]:
+    return [f"{what}: {shorten(names)}." for what, names in raw_differences(wiki.vault, full=False)]
+
+
+def shorten(names: list[str]) -> str:
+    more = f" and {len(names) - SHOWN} more" if len(names) > SHOWN else ""
+    return ", ".join(one_line(name)[:200] for name in names[:SHOWN]) + more
+
+
+def page_differences(vault: Vault) -> list[tuple[str, list[str]]]:
+    """Compare the pages with what the tool last wrote."""
+    ledger, files = state.load_pages_ledger(vault), pages.files(vault)
+    changed = [slug for slug in ledger if slug in files and _hash(files[slug]) not in {ledger[slug], None}]
+    odd = [path.relative_to(vault.root).as_posix() for path in pages.misplaced(vault)]
+    return _present([
+        ("Pages changed outside the tool", changed),
+        ("Pages deleted outside the tool", [slug for slug in ledger if slug not in files]),
+        ("Pages the tool did not write", [slug for slug in files if slug not in ledger]),
+        ("Files in wiki/ that are no page", odd),
+    ])
+
+
+def raw_differences(vault: Vault, *, full: bool) -> list[tuple[str, list[str]]]:
+    """Compare raw/ with the ledger: sizes only, or every byte. A clone of the project has no PDFs, which is fine."""
+    changed, missing = [], []
+    rows = sources.load(vault)
+    for source in rows:
+        path = vault.root / source.path
+        if not path.is_file():
+            missing.append(source.path)
+        elif path.stat().st_size != source.size or (full and _hash(path) != source.sha256):
+            changed.append(source.path)
+    known = {source.path for source in rows}
+    here = (path.relative_to(vault.root) for path in vault.raw.rglob("*") if path.is_file())
+    # raw/assets is where Obsidian puts pictures.
+    new = [path.as_posix() for path in here if path.as_posix() not in known and path.parts[1] != "assets"
+           and not any(part.startswith(".") for part in path.parts)]
+    return _present([("Sources changed since they were added", changed), (MISSING, missing), (NEW, new)])
+
+
+def _hash(path: Path) -> str | None:
+    data = state.read_bytes(path)
+    return None if data is None else state.sha256(data)
+
+
+def _present(found: list[tuple[str, list[str]]]) -> list[tuple[str, list[str]]]:
+    return [(what, sorted(names)) for what, names in found if names]
+
+
+def for_session(open_wiki: Callable[[], Wiki]) -> str:
+    """Return the text for a session start. A wiki that cannot be opened is said, not hidden."""
+    try:
+        return text(open_wiki())
+    except Exception as error:  # noqa: BLE001 - see _or_damage
+        return f"This wiki cannot be opened, so do not write in it: {describe(error)}"

@@ -244,6 +244,11 @@ def writing(vault: Vault) -> Iterator[Writer]:
         yield Writer(vault)
 
 
+def unfinished(vault: Vault) -> bool:
+    """Return whether a write is under way or was cut off."""
+    return any(vault.transactions.glob(f"*/{JOURNAL}"))
+
+
 def recover(vault: Vault) -> list[RolledBack]:
     with state.exclusive(vault):
         return _undo_all(vault)

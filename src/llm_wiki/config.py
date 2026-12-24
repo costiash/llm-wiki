@@ -15,6 +15,8 @@ BASELINES = ("none", "declared")
 TYPE_NAME = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*")
 # Time one ingest needs besides its three rounds of verifying.
 AUTHORING_MINUTES = 15
+# Claude Code stops a command after 30 minutes in a wiki session, and verifying is one command.
+MAX_VERIFY_MINUTES = 25
 
 
 @dataclass(frozen=True)
@@ -93,6 +95,8 @@ def _limits(value: object) -> Limits:
     for name, number in vars(limits).items():
         if type(number) is not int or number < 1:
             raise ValueError(f"limits.{name} must be a whole number above 0")
+    if limits.verify_minutes > MAX_VERIFY_MINUTES:
+        raise ValueError(f"limits.verify_minutes can be at most {MAX_VERIFY_MINUTES}")
     needed = 3 * limits.verify_minutes + AUTHORING_MINUTES
     if limits.ingest_minutes < needed:
         raise ValueError(f"limits.ingest_minutes must be at least {needed}: three rounds of verify_minutes "
@@ -138,6 +142,8 @@ def parse(text: str) -> Config:
 
 def load(path: Path) -> Config:
     try:
+        if path.is_fifo():
+            raise ValueError("it is not a normal file")  # noqa: TRY301 - reading it would wait for ever
         return parse(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise WikiError(f"cannot use {path}: {error}") from error

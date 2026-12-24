@@ -1,0 +1,35 @@
+{
+  "env": {
+    "BASH_DEFAULT_TIMEOUT_MS": "1800000",
+    "BASH_MAX_TIMEOUT_MS": "1800000",
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"
+  },
+  "autoMemoryEnabled": false,
+  "permissions": {
+    "ask": [
+      "Edit(/CHARTER.md)",
+      "Edit(/guidance/**)",
+      "Edit(/llm-wiki.yaml)"
+    ],
+    "deny": [
+      "Edit(/raw/**)",
+      "Edit(/wiki/**)",
+      "Edit(/.claude/**)",
+      "Edit(/.llm-wiki/**)",
+      "Edit(/CLAUDE.md)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.llm-wiki/bin/llm-wiki status --session",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

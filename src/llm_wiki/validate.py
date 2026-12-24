@@ -110,7 +110,7 @@ class _Checker:
             return
         for tag in value:
             if not isinstance(tag, str) or not is_tag(tag):
-                self.say(f"the tag {_short(tag)} must be lowercase words joined by hyphens, with at least one letter")
+                self.say(f"the tag {_short(tag)} must be lowercase words joined by hyphens, and not only digits")
 
     def sources(self, value: object) -> None:
         if self.kind.type != SOURCE:
@@ -163,6 +163,9 @@ class _Checker:
             found = [f"## {title}" for title in self.kind.sections if min(titles.count(title), 2) == wrong]
             if found:
                 self.say(f"{problem}: {', '.join(found)}")
+        there = list(dict.fromkeys(title for title in titles if title in self.kind.sections))
+        if there != [title for title in self.kind.sections if title in there]:
+            self.say(f"the sections must stand in this order: {', '.join(self.kind.sections)}")
 
     def links(self) -> None:
         for target in dict.fromkeys(self.page.links):
@@ -170,8 +173,14 @@ class _Checker:
                 if self.kind.in_source_layer:
                     self.say(f"links to the derived page [[{target}]]; a {self.kind.type} page may link to the "
                              "source layer only")
+                elif target not in {self.page.slug, *self.cited()}:
+                    self.say(f"links to the derived page [[{target}]], which 'derived_citations' does not name")
             elif target not in self.known.source_layer and target not in SYSTEM_PAGES:
                 self.say(f"links to [[{target}]], which does not exist")
+
+    def cited(self) -> set[str | None]:
+        value = self.front.get("derived_citations")
+        return {_only_link(entry) for entry in value} if isinstance(value, list) else set()
 
     def traces(self) -> None:
         lines = [line for section in self.page.sections if section.title == TRACES for line in section.text.split("\n")]

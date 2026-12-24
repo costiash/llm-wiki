@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import json
 import os
+import stat
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -17,7 +18,7 @@ from typing import Any
 
 from llm_wiki import clock, config, schema
 from llm_wiki.errors import RefusedError, WikiError
-from llm_wiki.paths import Vault, find_vault
+from llm_wiki.paths import Vault, find_vault, own_vault
 
 FLOCK_SECONDS = 60
 
@@ -36,7 +37,8 @@ class Wiki:
 
 
 def open_wiki(start: Path) -> Wiki:
-    vault = find_vault(start)
+    """Open the wiki this tool is installed in, or else the one around `start`."""
+    vault = own_vault() or find_vault(start)
     return Wiki(vault, config.load(vault.config))
 
 
@@ -47,6 +49,8 @@ def sha256(data: bytes) -> str:
 def read_bytes(path: Path) -> bytes | None:
     """Return the content, or None if there is no such file."""
     try:
+        if stat.S_ISFIFO(path.stat().st_mode):
+            raise WikiError(f"{path} is not a normal file")  # reading it would wait for ever
         return path.read_bytes()
     except FileNotFoundError:
         return None

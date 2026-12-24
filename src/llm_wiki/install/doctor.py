@@ -1,0 +1,274 @@
+"""`llm-wiki doctor`: check everything the wiki depends on. Changes nothing and installs nothing."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TypeVar
+
+from llm_wiki import __version__, child, config, readers, state, status, tx
+from llm_wiki.config import Config
+from llm_wiki.errors import WikiError
+from llm_wiki.install import files, init
+from llm_wiki.log import one_line
+from llm_wiki.paths import Vault
+from llm_wiki.state import Wiki
+
+OK = "ok"
+NOTE = "note"
+PROBLEM = "PROBLEM"
+CHILD_SECONDS = 180
+_T = TypeVar("_T", dict[str, Any], list[Any])
+_LOCAL = "settings.local.json"
+_QUESTION = ("What is this wiki called? Its name is in the project instructions you were given at the start "
+             "(CLAUDE.md). Take it from there, word for word, and do not open any file. If you were given no such "
+             "instructions, answer with an empty name.")
+_ANSWER = {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"],
+           "additionalProperties": False}
+
+
+@dataclass(frozen=True)
+class Finding:
+    level: str
+    text: str
+
+    def __str__(self) -> str:
+        return f"{self.level:<8}{self.text}"
+
+
+def run(vault: Vault, *, ask_claude: bool = True) -> Iterator[Finding]:
+    """Yield the findings one by one, because the last check takes a while."""
+    checks: list[Callable[[Wiki], Iterator[Finding]]] = [
+        _versions, _readers, _parts, _installed, _rules, _hooks, _project_side, _pages, _raw, _history, _open_work,
+        _sandbox,
+    ]
+    try:
+        wiki = Wiki(vault, config.load(vault.config))
+        checks += [_written_settings, *([_judge] if ask_claude else [])]
+    except WikiError as error:
+        yield Finding(PROBLEM, one_line(str(error)))
+        wiki = Wiki(vault, Config("unknown"))  # the other checks do not look at the settings
+    said = set()
+    for check in checks:
+        for finding in _guarded(check, wiki):
+            if finding not in said:  # two checks can stumble over the same damaged file
+                yield finding
+            said.add(finding)
+    if not ask_claude:
+        yield Finding(NOTE, "did not start a Claude session, as you asked; so its sign-in and tools are not checked")
+
+
+def _guarded(check: Callable[[Wiki], Iterator[Finding]], wiki: Wiki) -> Iterator[Finding]:
+    """One check that cannot run is a finding, and the others still run."""
+    try:
+        yield from check(wiki)
+    except Exception as error:  # noqa: BLE001 - any file can hold anything
+        yield Finding(PROBLEM, status.describe(error))
+
+
+def _versions(_: Wiki) -> Iterator[Finding]:
+    yield Finding(OK, f"llm-wiki {__version__}, Python {'.'.join(map(str, sys.version_info[:3]))}")
+    found = child.version()
+    shown, needed = (".".join(map(str, number)) for number in (found, child.MINIMUM_VERSION))
+    if found < child.MINIMUM_VERSION:
+        yield Finding(PROBLEM, f"Claude Code is {shown}, and llm-wiki needs {needed} or newer: run `claude update`")
+    else:
+        yield Finding(OK, f"Claude Code {shown}")
+
+
+def _readers(_: Wiki) -> Iterator[Finding]:
+    yield Finding(OK, "reader for Markdown and text")
+    for tool in readers.TOOLS:
+        problem = readers.tool_problem(tool)
+        if problem:
+            yield Finding(NOTE, f"cannot read {tool.needed_for}: `{tool.command}` {problem}. Install: {tool.install}")
+        else:
+            yield Finding(OK, f"reader for {tool.needed_for.split(' (')[0]}")
+
+
+def _parts(wiki: Wiki) -> Iterator[Finding]:
+    if broken := status.broken_parts(wiki.vault):
+        yield Finding(PROBLEM, f"missing, or cannot be opened: {', '.join(broken)}")
+
+
+def _installed(wiki: Wiki) -> Iterator[Finding]:
+    record = _record(wiki)
+    if record["version"] != __version__:
+        yield Finding(NOTE, f"this wiki was set up by llm-wiki {record['version']}, and this is {__version__}")
+    yield from _compare(wiki.vault.root, record["managed"], "file of the tool")
+    if (state.read_bytes(wiki.vault.launcher) or b"").startswith(b"#!/bin/sh\r"):
+        yield Finding(PROBLEM, f"{wiki.vault.launcher} has the line ends of Windows, and cannot run")
+    for left in sorted(wiki.vault.root.parent.glob(f"{init.NEW}*")):
+        yield Finding(NOTE, f"{left} was left behind by an `llm-wiki init` that was cut off; you can delete it")
+    if wiki.vault.launcher.is_file() and not os.access(wiki.vault.launcher, os.X_OK):
+        yield Finding(PROBLEM, f"{wiki.vault.launcher} may not be run: use `chmod +x` on it")
+
+
+def _written_settings(wiki: Wiki) -> Iterator[Finding]:
+    record = _record(wiki)
+    now = json.loads(json.dumps(files.written_settings(wiki.config)))
+    changed = [name for name, value in now.items() if record["settings"].get(name) != value]
+    if changed:
+        yield Finding(PROBLEM, f"{wiki.vault.config.name} has a new {' and '.join(changed)}, which the files of the "
+                               "tool do not have yet")
+
+
+def _rules(wiki: Wiki) -> Iterator[Finding]:
+    """Check what the settings files must hold. A session does not say that it skipped a broken one."""
+    root = wiki.vault.root
+    for side, folder in (("vault", root), ("project", root.parent)):
+        path, wanted = folder / files.SETTINGS, _record(wiki)["deny"].get(side)
+        if not wanted or (side == "project" and not path.exists()):  # said by _project_side
+            continue
+        settings = _json(path)
+        there = _part(_part(settings, "permissions", dict), "deny", list)
+        if gone := [rule for rule in wanted if rule not in there]:
+            yield Finding(PROBLEM, f"{path} no longer holds these rules, which protect the wiki: {', '.join(gone)}")
+        starts = _part(_part(settings, "hooks", dict), "SessionStart", list)
+        if side == "vault" and "status --session" not in json.dumps(starts):
+            yield Finding(PROBLEM, f"{path} no longer runs `llm-wiki status --session` when a session starts")
+
+
+def _hooks(wiki: Wiki) -> Iterator[Finding]:
+    said = [(path, settings["disableAllHooks"]) for path in _settings_files(wiki.vault.root)
+            if "disableAllHooks" in (settings := _json(path))]
+    for path, value in said:
+        if not isinstance(value, bool):
+            yield Finding(PROBLEM, f"{path} is ignored by Claude Code, because disableAllHooks in it is not true or "
+                                   "false")
+    # The last of the local files decides. If they say nothing, one of the others is enough to switch the hooks off.
+    local = [(path, value) for path, value in said if path.name == _LOCAL and isinstance(value, bool)]
+    for path, value in local[-1:] or said:
+        if value is True:
+            yield Finding(PROBLEM, f"{path} switches off all hooks, so a session is not told what state the wiki is in")
+
+
+def _settings_files(root: Path) -> list[Path]:
+    """Return the settings files that Claude Code reads for a session in this folder, and that hold something."""
+    own = os.environ.get("CLAUDE_CONFIG_DIR")
+    paths = [(Path(own) if own else Path.home() / ".claude") / "settings.json", root / ".claude" / "settings.json",
+             root / ".claude" / _LOCAL]
+    if repository := _repository(root):
+        paths.append(repository / ".claude" / _LOCAL)
+    return [path for path in dict.fromkeys(paths)
+            if path.exists() and not (path.is_file() and not path.read_bytes().strip())]
+
+
+def _repository(root: Path) -> Path | None:
+    """Return the git repository whose local settings count here: for a worktree the main one, never the home folder."""
+    around = next((folder for folder in (root, *root.parents) if (folder / ".git").exists()), None)
+    if around is None:
+        return None
+    git = around / ".git"
+    if git.is_file():
+        # Claude Code reads this as UTF-8, damaged or not.
+        place = around / git.read_text(encoding="utf-8", errors="replace").removeprefix("gitdir:").strip()
+        back = state.read_bytes(place / "gitdir") if (place / "gitdir").is_file() else None
+        # Only a worktree names its .git there. If that is another path, somebody moved it, and it counts for itself.
+        if back is not None and Path(place, os.fsdecode(back).strip()).resolve() == git.resolve():
+            shared = place.resolve().parents[1]
+            if shared.name != ".git":
+                return None  # its main repository has no files beside it
+            around = shared.parent
+    return None if around == Path.home().resolve() else around
+
+
+def _part(settings: dict[str, Any], name: str, kind: type[_T]) -> _T:
+    """Return one part of a settings file, or an empty one if it is missing or something else."""
+    value = settings.get(name)
+    return value if isinstance(value, kind) else kind()
+
+
+def _project_side(wiki: Wiki) -> Iterator[Finding]:
+    record, project = _record(wiki), wiki.vault.root.parent
+    if not record["project"]:
+        yield Finding(NOTE, "this wiki stands alone: Claude sessions in the folder above it know nothing about it")
+        return
+    # Git may have written these with the line ends of Windows, and there they do no harm.
+    yield from _compare(project, record["project"], "file for the project's sessions", any_line_ends=True)
+
+
+def _record(wiki: Wiki) -> dict[str, Any]:
+    record = _json(wiki.vault.installed)
+    parts = {"version": str, "settings": dict, "managed": dict, "project": dict, "deny": dict}
+    if not all(isinstance(record.get(name), kind) for name, kind in parts.items()):
+        raise WikiError(f"{wiki.vault.installed} is missing or damaged, so the files of the tool cannot be checked")
+    return record
+
+
+def _json(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        raise WikiError(f"{path} is missing")
+    return state.load_object(path)
+
+
+def _compare(root: Path, hashes: dict[str, str], what: str, *, any_line_ends: bool = False) -> Iterator[Finding]:
+    data = {path: state.read_bytes(root / path) for path in hashes}
+    if any_line_ends:
+        data = {path: content and content.replace(b"\r\n", b"\n") for path, content in data.items()}
+    missing = [path for path, content in data.items() if content is None]
+    changed = [path for path, content in data.items() if content is not None and state.sha256(content) != hashes[path]]
+    if missing:
+        yield Finding(PROBLEM, f"missing {what}: {status.shorten(sorted(missing))}")
+    if changed:
+        yield Finding(NOTE, f"changed {what}: {status.shorten(sorted(changed))}")
+    if not missing and not changed:
+        yield Finding(OK, f"every {what} is as it was installed ({len(hashes)})")
+
+
+def _pages(wiki: Wiki) -> Iterator[Finding]:
+    found = status.page_differences(wiki.vault)
+    yield from (Finding(PROBLEM, f"{what}: {status.shorten(names)}") for what, names in found)
+    if not found:
+        yield Finding(OK, f"every page is as the tool wrote it ({len(state.load_pages_ledger(wiki.vault))})")
+
+
+def _raw(wiki: Wiki) -> Iterator[Finding]:
+    found = status.raw_differences(wiki.vault, full=True)
+    for what, names in found:
+        level = NOTE if what in {status.MISSING, status.NEW} else PROBLEM
+        yield Finding(level, f"{what}: {status.shorten(names)}")
+    if not found:
+        yield Finding(OK, "every source is as it was added")
+
+
+def _history(wiki: Wiki) -> Iterator[Finding]:
+    status.last_lint(wiki)  # refuses a damaged file
+    yield from ()
+
+
+def _open_work(wiki: Wiki) -> Iterator[Finding]:
+    if current := state.holder(wiki.vault):
+        yield Finding(NOTE, f"in progress: {current}")
+    if tx.unfinished(wiki.vault):
+        yield Finding(PROBLEM, "a write is not finished. If no command is running, `llm-wiki recover` undoes it")
+
+
+def _sandbox(wiki: Wiki) -> Iterator[Finding]:
+    root = wiki.vault.root
+    for path in dict.fromkeys([*_settings_files(root), *_settings_files(root.parent)]):
+        if _part(_json(path), "sandbox", dict).get("enabled"):
+            yield Finding(NOTE, f"{path} turns on Claude Code's sandbox for commands. In a sandbox llm-wiki cannot "
+                                "write pages")
+
+
+def _judge(wiki: Wiki) -> Iterator[Finding]:
+    answer = child.judge(wiki.vault, _QUESTION, _ANSWER, model=wiki.config.models.verifier, seconds=CHILD_SECONDS)
+    if answer.data is None:
+        why = one_line(answer.problem or "")
+        yield Finding(PROBLEM, f"a Claude session started by llm-wiki gives no answer: {why}")
+        return
+    yield Finding(OK, "a Claude session started by llm-wiki signs in and answers")
+    if set(answer.tools) == {*child.JUDGE_TOOLS, "StructuredOutput"}:
+        yield Finding(OK, "it can read, and nothing else")
+    else:
+        yield Finding(PROBLEM, f"it should only have tools for reading, but it has: {', '.join(answer.tools)}")
+    if " ".join(str(answer.data.get("name")).split()) == " ".join(wiki.config.name.split()):
+        yield Finding(OK, "it knows the rules of this wiki")
+    else:
+        # Claude Code plans to make its bare mode the usual one, and that mode loads no instructions.
+        yield Finding(PROBLEM, "it was not given this wiki's CLAUDE.md, so it would judge without the rules")
