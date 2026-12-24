@@ -1,2 +1,12 @@
+# Personal, never committed
 CLAUDE.local.md
 .claude/settings.local.json
+leak-words.local.txt
+
+# Build and tool caches
+.venv*/
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+dist/
