@@ -25,7 +25,8 @@ HOME_PATH = re.compile(
     )[A-Za-z0-9_][\w.-]*""",
     re.VERBOSE | re.ASCII,
 )
-EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@(?P<domain>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
+# The lookahead wants a letter or digit before the @, so "+@pytest.fixture" in a diff is no address.
+EMAIL = re.compile(r"(?<![\w.+-])(?=[.+-]*\w)[\w.+-]+@(?P<domain>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
 # Reserved for documentation and tests, so never a real address.
 FAKE_DOMAIN = re.compile(r"(?:^|\.)(?:example\.(?:com|net|org)|example|invalid|test)$", re.IGNORECASE)
 # Public addresses that name nobody: the SSH remote, and the co-author line Claude Code adds to commits.

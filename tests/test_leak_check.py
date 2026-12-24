@@ -57,7 +57,7 @@ def run(repo: Path) -> subprocess.CompletedProcess[str]:
 def test_clean_repo_passes_and_lists_identities(repo: Path) -> None:
     (repo / "a.md").write_text(
         "/home/<name>/x, $HOME/x, ~/x, https://site.example/home/page, "
-        "someone@example.com, git@github.com:owner/repo.git, acmeism, the -home-page-link class\n"
+        "someone@example.com, git@github.com:owner/repo.git, acmeism, the -home-page-link class\n" + "@pytest.fixture\n"
     )
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "Clean message\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
