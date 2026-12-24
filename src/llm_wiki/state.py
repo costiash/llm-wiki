@@ -1,0 +1,239 @@
+"""An opened wiki: its clock, its operation lock, its operation records and its ledgers."""
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import time
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from functools import cached_property
+from pathlib import Path
+from typing import Any
+
+from llm_wiki import clock, config, schema
+from llm_wiki.errors import RefusedError, WikiError
+from llm_wiki.paths import Vault, find_vault
+
+FLOCK_SECONDS = 60
+
+
+@dataclass(frozen=True)
+class Wiki:
+    vault: Vault
+    config: config.Config
+
+    @cached_property
+    def schema(self) -> schema.Schema:
+        return schema.build(self.config)
+
+    def now(self) -> datetime:
+        return clock.now(self.config.timezone)
+
+
+def open_wiki(start: Path) -> Wiki:
+    vault = find_vault(start)
+    return Wiki(vault, config.load(vault.config))
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_bytes(path: Path) -> bytes | None:
+    """Return the content, or None if there is no such file."""
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def sync_folder(folder: Path) -> None:
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_new(path: Path, data: bytes, mode: int = 0o666) -> None:
+    """Create a file that must not exist yet, and get its content onto the disk."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    with os.fdopen(fd, "wb") as file:
+        file.write(data)
+        file.flush()
+        os.fsync(file.fileno())
+
+
+def replace_file(path: Path, data: bytes) -> None:
+    """Write a file so that a crash leaves the old content or the new. For a single file; tx.py does sets."""
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.unlink(missing_ok=True)
+    write_new(temporary, data)
+    temporary.replace(path)
+    sync_folder(path.parent)
+
+
+@contextmanager
+def exclusive(vault: Vault, seconds: float = FLOCK_SECONDS) -> Iterator[None]:
+    """Hold the write lock. The system drops it when the process ends, however it ends."""
+    if not vault.wiki.is_dir():
+        raise WikiError(f"{vault.wiki} is missing")
+    vault.state.mkdir(exist_ok=True)
+    fd = os.open(vault.ledger_lock, os.O_RDWR | os.O_CREAT, 0o666)
+    try:
+        deadline = time.monotonic() + seconds
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise RefusedError("another llm-wiki command is writing; try again in a moment") from None
+                time.sleep(0.05)
+        yield
+    finally:
+        os.close(fd)
+
+
+def dump_json(data: object) -> bytes:
+    return (json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n").encode()
+
+
+def load_object(path: Path) -> dict[str, Any]:
+    """Read a JSON file that holds an object. No file reads as an empty one."""
+    return parse_object(path, read_bytes(path))
+
+
+def parse_object(path: Path, data: bytes | None) -> dict[str, Any]:
+    if data is None:
+        return {}
+    try:
+        value = json.loads(data)
+    except (ValueError, RecursionError) as error:
+        raise WikiError(f"{path} is damaged: {error}") from error
+    if not isinstance(value, dict):
+        raise WikiError(f"{path} is damaged: it must hold a JSON object")
+    return value
+
+
+# The ledger of pages: slug -> sha256 of the page as the tool last wrote it.
+
+
+def load_pages_ledger(vault: Vault) -> dict[str, str]:
+    return parse_pages_ledger(vault, read_bytes(vault.pages_ledger))
+
+
+def parse_pages_ledger(vault: Vault, data: bytes | None) -> dict[str, str]:
+    ledger = parse_object(vault.pages_ledger, data)
+    if not all(isinstance(value, str) for value in ledger.values()):
+        raise WikiError(f"{vault.pages_ledger} is damaged: every value must be a sha256")
+    return ledger
+
+
+def with_result(ops_ledger: bytes | None, result: Mapping[str, object]) -> bytes:
+    """Return the content of ops.jsonl with one more line."""
+    existing = ops_ledger or b""
+    if existing and not existing.endswith(b"\n"):
+        existing += b"\n"
+    return existing + (json.dumps(result, ensure_ascii=False) + "\n").encode()
+
+
+# The operation lock: at most one ingest, filing or lint pass at a time.
+
+
+@dataclass(frozen=True)
+class Holder:
+    id: str
+    kind: str
+    subject: str
+    started: str
+
+    def __str__(self) -> str:
+        return f"{self.kind} {self.subject!r}, operation {self.id}, started {self.started}"
+
+
+def holder(vault: Vault) -> Holder | None:
+    """Return who holds the operation lock. An empty lock file is a begin that died, so nobody does."""
+    if not read_bytes(vault.op_lock):
+        return None
+    data = load_object(vault.op_lock)
+    try:
+        return Holder(**{name: str(data[name]) for name in Holder.__dataclass_fields__})
+    except KeyError as error:
+        raise WikiError(f"{vault.op_lock} is damaged: {error} is missing") from error
+
+
+@dataclass
+class Operation:
+    """What the tool knows about the open operation. Lives beside staging/, where agents cannot write."""
+
+    id: str
+    kind: str
+    subject: str
+    started: str
+    # Staged live pages: slug -> sha256 of the live page when it was staged.
+    base: dict[str, str] = field(default_factory=dict)
+    # Passed checks: name -> digest of the staged bytes it passed on.
+    passed: dict[str, str] = field(default_factory=dict)
+    failed_rounds: int = 0
+
+    def is_sound(self) -> bool:
+        """Whether a record read from disk has the right types."""
+        hashes = [self.base, self.passed]
+        return type(self.failed_rounds) is int and all(
+            isinstance(part, dict) and all(isinstance(value, str) for value in part.values()) for part in hashes
+        )
+
+    @property
+    def holder(self) -> Holder:
+        return Holder(self.id, self.kind, self.subject, self.started)
+
+
+def _record(vault: Vault, op_id: str) -> Path:
+    return vault.staging(op_id).parent / "op.json"
+
+
+def save_operation(vault: Vault, operation: Operation) -> None:
+    replace_file(_record(vault, operation.id), dump_json(asdict(operation)))
+
+
+def load_operation(vault: Vault, op_id: str) -> Operation:
+    """Return the open operation. Refuse if the lock does not name this id."""
+    current = holder(vault)
+    if current is None:
+        raise RefusedError(f"operation {op_id} is not open: it was finished or abandoned")
+    if current.id != op_id:
+        raise RefusedError(f"operation {op_id} is not the open one; the lock is held by {current}")
+    path = _record(vault, op_id)
+    try:
+        operation = Operation(**load_object(path))
+    except TypeError:
+        operation = None
+    if operation is None or not operation.is_sound():
+        raise WikiError(f"{path} is missing or damaged; abandon operation {op_id}")
+    return operation
+
+
+def staged_files(vault: Vault, op_id: str) -> dict[str, bytes]:
+    """Read everything in staging once. Checks and commit use these bytes, never a second look at the disk."""
+    staging = vault.staging(op_id)
+    found = {}
+    if staging.is_symlink() or not staging.is_dir():
+        raise WikiError(f"{staging} is missing")
+    for path in sorted(staging.rglob("*")):
+        name = path.relative_to(staging).as_posix()
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise RefusedError(f"staging holds {name}, which is not a normal file")
+        if path.is_file():
+            found[name] = path.read_bytes()
+    return found
+
+
+def digest(files: Mapping[str, bytes]) -> str:
+    """Return one hash for a set of files, so any change to a name or a byte shows."""
+    return sha256(json.dumps([[name, sha256(files[name])] for name in sorted(files)]).encode())

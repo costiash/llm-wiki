@@ -31,6 +31,7 @@ ignore = [
     "PLR2004", # small literal numbers are fine
     "S603",    # subprocess with a list of arguments is how this tool works
     "S607",    # programs are found on PATH on purpose
+    "TC",      # imports only used in types may stay with the others
     "T20",     # command-line programs print
     "TRY003",  # messages may be long
 ]
@@ -41,9 +42,14 @@ ignore = [
 [tool.mypy]
 strict = true
 exclude = ["(^|/)_vendor/", "(^|/)\\.venv"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = "llm_wiki._vendor.*"
+follow_imports = "skip"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["scripts"]
+pythonpath = ["scripts", "src"]
 addopts = "-m 'not live' --strict-markers"
 markers = ["live: starts real Claude sessions; run by hand with `pytest -m live`"]

@@ -8,12 +8,27 @@ while IFS= read -r name; do unset "$name"; done < <(git rev-parse --local-env-va
 
 PYTHONS=(3.10 3.13)
 failed=()
+names=()
+pids=()
+logs=$(mktemp -d) || exit 2
+trap 'rm -rf "$logs"' EXIT
 
-run() {
-  local name=$1
+# Steps run side by side, each into its own log.
+start() {
+  names+=("$1")
   shift
-  printf '\n== %s\n' "$name"
-  "$@" || failed+=("$name")
+  "$@" >"$logs/${#pids[@]}" 2>&1 &
+  pids+=("$!")
+}
+
+# Wait for the started steps and show them one after the other.
+finish() {
+  local number
+  for number in "${!pids[@]}"; do
+    wait "${pids[$number]}" || failed+=("${names[$number]}")
+    printf '\n== %s\n' "${names[$number]}"
+    cat "$logs/$number"
+  done
 }
 
 # One environment per Python version, so switching between them does not rebuild anything.
@@ -37,13 +52,21 @@ check_shell_scripts() {
   uvx --from shellcheck-py==0.12.0.1 shellcheck "${scripts[@]}"
 }
 
-run "ruff" with_python "${PYTHONS[0]}" ruff check .
+# Make the environments first, so the steps below do not all do it at once.
 for version in "${PYTHONS[@]}"; do
-  run "mypy $version" with_python "$version" mypy --python-version "$version" .
-  run "pytest $version" with_python "$version" pytest -q
+  with_python "$version" python --version || exit 1
 done
-run "shellcheck" check_shell_scripts
-run "leak check" with_python "${PYTHONS[0]}" python scripts/leak_check.py
+
+start "ruff" with_python "${PYTHONS[0]}" ruff check .
+for version in "${PYTHONS[@]}"; do
+  start "mypy $version" with_python "$version" mypy --python-version "$version" --cache-dir ".mypy_cache/$version" .
+  # The crash tests take the longest, so they get a process of their own.
+  start "pytest $version, crash tests" with_python "$version" pytest -q -p no:cacheprovider tests/test_crash.py
+  start "pytest $version, the rest" with_python "$version" pytest -q -p no:cacheprovider --ignore=tests/test_crash.py
+done
+start "shellcheck" check_shell_scripts
+start "leak check" with_python "${PYTHONS[0]}" python scripts/leak_check.py
+finish
 
 if ((${#failed[@]})); then
   printf '\nGATE: FAIL (%s)\n' "$(IFS=,; echo "${failed[*]}")"

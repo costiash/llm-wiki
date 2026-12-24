@@ -1,0 +1,215 @@
+"""The code checks every page passes before it is written. Meaning is the verifiers' job, not this module's."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+
+from llm_wiki import clock
+from llm_wiki.pages import Page, link_target
+from llm_wiki.paths import DERIVED_PREFIX, SYSTEM_PAGES
+from llm_wiki.schema import DERIVED, REQUIRED_FIELDS, SOURCE, TRACES, Kind, Schema, is_tag
+
+_TRACE = re.compile(r"- \[\[[^\[\]]+\]\] — \S.*")
+
+
+@dataclass(frozen=True)
+class Problem:
+    slug: str
+    message: str
+
+    def __str__(self) -> str:
+        return f"{self.slug}: {self.message}"
+
+
+@dataclass(frozen=True)
+class Known:
+    """The pages a link may point to: what is live, minus deletions, plus what is staged."""
+
+    source_layer: frozenset[str]
+    derived: frozenset[str]
+
+    @property
+    def sources(self) -> frozenset[str]:
+        return frozenset(slug for slug in self.source_layer if slug.startswith(f"{SOURCE}-"))
+
+    @classmethod
+    def of(cls, slugs: Iterable[str]) -> Known:
+        everything = frozenset(slugs)
+        derived = frozenset(slug for slug in everything if slug.startswith(DERIVED_PREFIX))
+        return cls(everything - derived, derived)
+
+
+class _Checker:
+    """Collects everything wrong with one readable page of a known kind."""
+
+    def __init__(self, page: Page, kind: Kind, known: Known, timezone: str) -> None:
+        self.page = page
+        self.front = page.front
+        self.kind = kind
+        self.known = known
+        self.timezone = timezone
+        self.problems: list[Problem] = []
+
+    def run(self) -> list[Problem]:
+        if not self.kind.allows_slug(self.page.slug):
+            self.say(f"a page of type {self.kind.type} must be named {self.kind.slug_form}.md")
+        self.field_names()
+        for name, check_value in (
+            ("index_summary", self.index_summary),
+            ("tags", self.tags),
+            ("sources", self.sources),
+            ("derived_citations", self.derived_citations),
+            ("stale_by_citation", self.stale_by_citation),
+            ("supersedes", self.supersedes),
+        ):
+            if name in self.front:
+                check_value(self.front[name])
+        self.times()
+        self.section_names()
+        self.links()
+        self.traces()
+        return self.problems
+
+    def say(self, message: str) -> None:
+        self.problems.append(Problem(self.page.slug, message))
+
+    def field_names(self) -> None:
+        missing = [name for name in REQUIRED_FIELDS if name not in self.front]
+        if missing:
+            self.say(f"missing fields: {', '.join(missing)}")
+        unknown = sorted(set(self.front) - {*REQUIRED_FIELDS, *self.kind.marks, *self.kind.optional})
+        if unknown:
+            self.say(f"fields that a {self.kind.type} page does not have: {', '.join(unknown)}")
+        for name in sorted(self.kind.marks & set(self.front)):
+            if self.front[name] is not True:
+                self.say(f"'{name}' can only be true; leave it out otherwise")
+
+    def times(self) -> None:
+        moments: dict[str, datetime] = {}
+        for name in ("created", "updated"):
+            if name in self.front:
+                try:
+                    moments[name] = clock.parse(self.front[name], self.timezone)
+                except ValueError:
+                    self.say(f"'{name}' is not a timestamp such as 2026-04-18T14:32:00+03:00")
+        if len(moments) == 2 and moments["updated"] < moments["created"]:
+            self.say("'updated' is earlier than 'created'")
+
+    def index_summary(self, value: object) -> None:
+        if not isinstance(value, str) or not value.strip() or len(value.strip().splitlines()) > 1:
+            self.say("'index_summary' must be one line of text")
+        elif "[[" in value:
+            self.say("'index_summary' must not hold [[links]]; it is copied into the index")
+
+    def tags(self, value: object) -> None:
+        if not isinstance(value, list):
+            self.say("'tags' must be a list")
+            return
+        for tag in value:
+            if not isinstance(tag, str) or not is_tag(tag):
+                self.say(f"the tag {_short(tag)} must be lowercase words joined by hyphens, with at least one letter")
+
+    def sources(self, value: object) -> None:
+        if self.kind.type != SOURCE:
+            self.link_list("sources", value, self.known.source_layer, "source-layer")
+        elif value != []:
+            self.say("'sources' must be [] on a source page")
+
+    def derived_citations(self, value: object) -> None:
+        if self.kind.type == DERIVED:
+            self.link_list("derived_citations", value, self.known.derived, DERIVED)
+
+    def stale_by_citation(self, value: object) -> None:
+        if self.kind.type != DERIVED:
+            return
+        if "stale" in self.front:
+            self.say("'stale' and 'stale_by_citation' cannot both be there")
+        if isinstance(value, dict) and set(value) == {"path"} and value["path"]:
+            self.link_list("stale_by_citation", value["path"], self.known.derived, DERIVED)
+        else:
+            self.say("'stale_by_citation' must hold 'path', a list of [[links]] to derived pages")
+
+    def supersedes(self, value: object) -> None:
+        if self.kind.type == SOURCE:
+            self.link_list("supersedes", [value], self.known.sources, SOURCE)
+
+    def link_list(self, name: str, value: object, wanted: frozenset[str], layer: str) -> None:
+        if not isinstance(value, list):
+            self.say(f"'{name}' must be a list")
+            return
+        seen: set[str] = set()
+        for entry in value:
+            target = _only_link(entry)
+            if target is None:
+                self.say(f"'{name}' has {_short(entry)}, which is not one quoted [[link]]")
+            elif target == self.page.slug:
+                self.say(f"'{name}' names the page itself")
+            elif target in seen:
+                self.say(f"'{name}' names [[{target}]] twice")
+            elif target not in wanted:
+                exists = target in self.known.source_layer | self.known.derived
+                self.say(f"'{name}' names [[{target}]], which "
+                         + (f"is not a {layer} page" if exists else "does not exist"))
+            seen.add(target or "")
+
+    def section_names(self) -> None:
+        if self.page.open_code_block:
+            self.say("a code block (```) is never closed, so the rest of the page counts as code")
+        titles = [section.title for section in self.page.sections]
+        for problem, wrong in (("missing sections", 0), ("sections that are there twice", 2)):
+            found = [f"## {title}" for title in self.kind.sections if min(titles.count(title), 2) == wrong]
+            if found:
+                self.say(f"{problem}: {', '.join(found)}")
+
+    def links(self) -> None:
+        for target in dict.fromkeys(self.page.links):
+            if target in self.known.derived:
+                if self.kind.in_source_layer:
+                    self.say(f"links to the derived page [[{target}]]; a {self.kind.type} page may link to the "
+                             "source layer only")
+            elif target not in self.known.source_layer and target not in SYSTEM_PAGES:
+                self.say(f"links to [[{target}]], which does not exist")
+
+    def traces(self) -> None:
+        lines = [line for section in self.page.sections if section.title == TRACES for line in section.text.split("\n")]
+        for line in lines if TRACES in self.kind.sections else ():
+            if line.strip() and not _TRACE.fullmatch(line.rstrip()):
+                self.say(f"a line under ## {TRACES} is not '- [[slug]] — text': {_short(line.strip())}")
+
+
+def _short(value: object) -> str:
+    try:
+        text = repr(value)
+    except ValueError:  # Python refuses to print numbers of thousands of digits
+        text = f"a {type(value).__name__}"
+    return text if len(text) <= 100 else f"{text[:100]}..."
+
+
+def _only_link(entry: object) -> str | None:
+    """Return the target if the entry is one link and nothing else."""
+    if not isinstance(entry, str) or not re.fullmatch(r"\[\[[^\[\]]+\]\]", entry.strip()):
+        return None
+    return link_target(entry.strip()[2:-2]) or None
+
+
+def check(page: Page, schema: Schema, known: Known, timezone: str) -> list[Problem]:
+    """Return everything wrong with one page."""
+    if page.error:
+        return [Problem(page.slug, page.error)]
+    page_type = page.front.get("type")
+    kind = schema.by_type.get(page_type) if isinstance(page_type, str) else None
+    if kind is None:
+        return [Problem(page.slug, f"'type' is {_short(page_type)}; it must be one of: {', '.join(schema.by_type)}")]
+    return _Checker(page, kind, known, timezone).run()
+
+
+def check_set(
+    staged: Mapping[str, Page | None], live: Iterable[str], schema: Schema, timezone: str,
+) -> list[Problem]:
+    """Check staged pages against the wiki as it will be. None marks a page that will be deleted."""
+    written = {slug: page for slug, page in staged.items() if page is not None}
+    known = Known.of((set(live) - set(staged)) | set(written))
+    return [problem for page in written.values() for problem in check(page, schema, known, timezone)]
