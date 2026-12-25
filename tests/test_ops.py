@@ -95,6 +95,13 @@ def test_only_one_operation_at_a_time(wiki: Wiki) -> None:
     assert state.holder(wiki.vault) == second.holder
 
 
+def test_an_operation_that_ends_while_somebody_looks(wiki: Wiki, monkeypatch: pytest.MonkeyPatch) -> None:
+    operation = ops.begin(wiki, "ingest", "one source")
+    content = [wiki.vault.op_lock.read_bytes(), None]
+    monkeypatch.setattr(state, "read_bytes", lambda _: content.pop(0))
+    assert state.holder(wiki.vault) == operation.holder
+
+
 def test_of_many_begins_at_once_one_wins(wiki: Wiki) -> None:
     code = ("import sys; from pathlib import Path; from llm_wiki import ops, state\n"
             "ops.begin(state.open_wiki(Path(sys.argv[1])), 'ingest', 'x')")

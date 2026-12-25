@@ -486,6 +486,7 @@ class _Reader:
                 reader = _Reader(text, self.unclear, self.numbers)
                 command.stdin = reader._in_quotes("")
                 command.inner += reader.inner
+                command.given += reader.given
 
     # -- words ----------------------------------------------------------------------------------------------------
 

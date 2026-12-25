@@ -147,11 +147,11 @@ class Session:
         self._clock = clock or liveness.Clock()
         self._detector = liveness.Detector(self._clock.tick())
         self._read = 0
-        # In a session of its own: a Ctrl-C or a `timeout` reaches only us, and then close() ends it in good order.
         # Kept for later, because close() lets the files go: why it failed, and whether Claude Code said so itself.
         self._why: tuple[str | None, bool] = (None, False)
         self._over = False  # it gave its result and did not end, so it was ended
         marked = {**environment, MARK: f"{environment.get(MARK, '')} {self.id}".strip()}
+        # In a session of its own: a Ctrl-C or a `timeout` reaches only us, and then close() ends it in good order.
         self._process = subprocess.Popen(command, cwd=folder, env=marked, stdin=prompt, stdout=out, stderr=err,
                                          start_new_session=True)
 
@@ -223,7 +223,7 @@ class Session:
         (why, is_own), result = self._failure(), self.stream.result or {}
         why = why if why and is_own else ""
         code, named = result.get("api_error_status"), self.stream.trouble
-        if self.stream.limited_until or _LIMIT.search(why):
+        if self.stream.limited_until is not None or _LIMIT.search(why):
             return protocol.LIMIT
         if named in _NO_ACCESS or code in {401, 403} or "Not logged in" in why:
             return protocol.NO_ACCESS

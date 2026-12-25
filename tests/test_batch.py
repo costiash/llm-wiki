@@ -106,6 +106,14 @@ def until(true: Callable[[], object], seconds: float = 30) -> None:
         time.sleep(0.02)
 
 
+def test_status_counts_the_sources_that_a_batch_would_take(installed: Wiki, ids: list[str]) -> None:
+    go(installed)
+    assert "Sources: 3 added, 0 without a page yet." in status.text(installed)
+    installed.vault.page(slug("kim")).unlink()
+    assert [row.id for row in record.waiting(installed)] == [ids[1]]
+    assert "Sources: 3 added, 1 without a page yet." in status.text(installed)
+
+
 def test_a_batch(installed: Wiki, ids: list[str]) -> None:
     batch = go(installed)
     assert (batch.state, states(batch)) == (protocol.FINISHED, [protocol.WRITTEN] * 3)

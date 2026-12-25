@@ -71,9 +71,20 @@ def _clean(lines: Iterable[str]) -> list[str]:
 
 
 def _gaps(wiki: Wiki) -> list[str]:
-    if tx.unfinished(wiki.vault):
-        return [_HALF]
-    return [f"! {gap}" for gap in custody.gaps(wiki.vault)]
+    found = gaps(wiki)
+    return [_HALF] if found is None else [f"! {gap}" for gap in found]
+
+
+def gaps(wiki: Wiki) -> list[str] | None:
+    """Return where the history does not hold together, or None while half of a step is there."""
+    found = list[str]()
+    for _ in range(2):  # a step that is written while this looks can seem to be a gap, but only once
+        if tx.unfinished(wiki.vault):
+            return None
+        found = list(custody.gaps(wiki.vault))
+        if not found:
+            break
+    return found
 
 
 def _find(wiki: Wiki, name: str, steps: Sequence[Mapping[str, Any]]) -> _About:

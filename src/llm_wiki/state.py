@@ -98,9 +98,6 @@ def parse_object(path: Path, data: bytes | None) -> dict[str, Any]:
     return value
 
 
-# The ledger of pages: slug -> sha256 of the page as the tool last wrote it.
-
-
 def read_log(vault: Vault) -> tuple[bytes | None, str]:
     """Return the log as bytes and as text."""
     data = read_bytes(vault.log)
@@ -108,6 +105,9 @@ def read_log(vault: Vault) -> tuple[bytes | None, str]:
         return data, (data or b"").decode("utf-8")
     except UnicodeDecodeError as error:
         raise WikiError(f"{vault.log} is damaged: not UTF-8 text") from error
+
+
+# The ledger of pages: slug -> sha256 of the page as the tool last wrote it.
 
 
 def load_pages_ledger(vault: Vault) -> dict[str, str]:
@@ -160,9 +160,10 @@ class Holder:
 
 def holder(vault: Vault) -> Holder | None:
     """Return who holds the operation lock. An empty lock file is a begin that died, so nobody does."""
-    if not read_bytes(vault.op_lock):
+    content = read_bytes(vault.op_lock)  # once: the operation can end at any moment
+    if not content:
         return None
-    data = load_object(vault.op_lock)
+    data = parse_object(vault.op_lock, content)
     try:
         return Holder(**{name: str(data[name]) for name in Holder.__dataclass_fields__})
     except KeyError as error:

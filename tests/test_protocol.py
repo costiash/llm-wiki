@@ -188,6 +188,8 @@ def test_what_a_session_says_about_trouble() -> None:
     assert stream.limited_until is None
     stream.feed(b'{"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 5}}\n')
     assert stream.limited_until == 5
+    stream.feed(b'{"type": "rate_limit_event", "rate_limit_info": {"status": "rejected"}}\n')
+    assert stream.limited_until == 0, "it is a limit, also if nobody says until when"
 
 
 # Real processes.
@@ -201,6 +203,14 @@ def impatient(monkeypatch: pytest.MonkeyPatch) -> None:
 def talk(tmp_path: Path, script: str) -> Session:
     files = [(tmp_path / name).open("w+b") for name in ("in", "out", "err")]
     return Session([sys.executable, "-uc", script], tmp_path, (files[0], files[1], files[2]), dict(os.environ))
+
+
+def test_a_limit_without_a_time_is_a_limit(tmp_path: Path) -> None:
+    said = '{"type": "rate_limit_event", "rate_limit_info": {"status": "rejected"}}'
+    session = talk(tmp_path, f"print({said!r})\nraise SystemExit(1)")
+    states_until(session, 20)
+    assert (session.state, session.trouble()) == (protocol.TROUBLED, protocol.LIMIT)
+    session.close()
 
 
 def states_until(session: Session, seconds: float) -> list[str]:

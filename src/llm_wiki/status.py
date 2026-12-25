@@ -71,9 +71,8 @@ def _counts(wiki: Wiki) -> str:
 
 
 def _waiting(wiki: Wiki) -> list[str]:
-    rows = sources.load(wiki.vault)
-    waiting = [source for source in rows if source.page is None]
-    return [f"Sources: {len(rows)} added, {len(waiting)} without a page yet."]
+    added, waiting = sources.load(wiki.vault), record.waiting(wiki)
+    return [f"Sources: {len(added)} added, {len(waiting)} without a page yet."]
 
 
 def last_lint(wiki: Wiki) -> list[str]:

@@ -93,12 +93,12 @@ def _is_sound(batch: Batch) -> bool:
             and batch.state in BATCH.states and all(item.state in SOURCE.states for item in batch.items))
 
 
-# Which sources.
-
-
 def signs(vault: Vault) -> Path:
     """Return the file that says how the session of a batch is, while it runs."""
     return vault.batch / "signs.json"
+
+
+# Which sources.
 
 
 def waiting(wiki: Wiki) -> list[Source]:

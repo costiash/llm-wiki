@@ -2428,3 +2428,14 @@ bash /tmp/big.sh
 ---
 export OUT=wiki/a.md; echo ok; python3 -c 'import os, frontmatter
 frontmatter.dump(1, os.environ["OUT"])'
+---
+set -Cuo pipefail
+echo raw/a.md > /tmp/l
+echo sub/n.md > /tmp/l
+xargs rm < /tmp/l
+---
+page=
+: <<EOF
+${page:=raw/a.md}
+EOF
+rm "$page"

@@ -1388,10 +1388,9 @@ class _Judge:
             prints, handed = self.prints, self.handed
             self.prints = []
             self.handed = UNKNOWN if sign == ">" else handed
+            self.lenient += 1
             try:
-                self.lenient += 1
                 self._share(state, self._whole(command, state.copy()))
-                self.lenient -= 1
                 if sign == "$" and command.kind == "list" and len(command.parts) == 1 and (
                         only := command.parts[0]).kind == "simple" and not only.words and only.reads:  # $(<file)
                     known = self._text_of(list(self._each(only.reads)))
@@ -1404,6 +1403,7 @@ class _Judge:
                     state.variables[name] = frozenset({path})
                     state.files[path] = _text_from(self.prints)
             finally:
+                self.lenient -= 1
                 self.prints, self.handed, self.state = prints, handed, state
         for name, value in tree.given:
             old = state.variables.get(name, _ANYTHING)
@@ -1657,6 +1657,7 @@ class _Judge:
                 rest = args[number + 2:]
                 if "e" in word:
                     state.strict = word[0] == "-"
+                self.careful = self.careful or (word[0] == "-" and "C" in word)
                 self._set_options(rest, [shell.plain(arg) for arg in rest])
                 break
             if "e" in word:

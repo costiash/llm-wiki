@@ -200,6 +200,24 @@ def test_what_a_terminal_obeys_is_taken_out(wiki: Wiki) -> None:
     assert "\x1b" not in story(wiki, "abc") + story(wiki, PROOFING) + "".join(history.latest(wiki, 1))
 
 
+def test_a_step_that_is_written_while_somebody_looks_is_no_gap(
+    wiki: Wiki, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    write(wiki, PROOFING, "one")
+    last, late = custody._last, ["two"]  # noqa: SLF001 - to write between its two looks
+
+    def slow(vault: Vault) -> tuple[str, int]:
+        if late:
+            write(wiki, PROOFING, late.pop())
+        return last(vault)
+
+    monkeypatch.setattr(custody, "_last", slow)
+    assert list(custody.gaps(wiki.vault)), "one look alone is not enough"
+    late.append("three")
+    assert history.gaps(wiki) == []
+    assert not late
+
+
 def test_a_write_that_was_cut_off_is_no_change_of_somebody_else(wiki: Wiki) -> None:
     write(wiki, PROOFING, "one")
     folder = wiki.vault.transactions / "x"
