@@ -22,6 +22,7 @@ from llm_wiki import (
     history,
     hook,
     ingest,
+    keeper,
     ops,
     pages,
     protocol,
@@ -136,6 +137,11 @@ def _history(options: argparse.Namespace) -> None:
     if options.last < 1:
         raise WikiError("--last takes a number from 1 on")
     print("\n".join(history.of(wiki, options.name) if options.name else history.latest(wiki, options.last)))
+
+
+def _locks(_: argparse.Namespace) -> None:
+    held = keeper.everything_held(state.open_wiki(Path.cwd()).vault)
+    print("\n".join(map(str, held)) or "nobody holds a lock: everything can begin")
 
 
 def _status(options: argparse.Namespace) -> None:
@@ -662,6 +668,7 @@ def _commands(parser: argparse.ArgumentParser) -> None:
                       help="it looks like a source that is there already, but a person checked that it is another one")
     now = command("status", _status, "say what is in the wiki and what is open")
     now.add_argument("--session", action="store_true", help="for the start of a Claude session: never fails")
+    command("locks", _locks, "say who works on the wiki right now, since when, and how that ends")
     then = command("history", _history, "say how a page came to be, and what was done in the wiki")
     then.add_argument("name", nargs="?", metavar="<page, source or id>", help="without it: the last steps")
     then.add_argument("--last", type=int, default=20, metavar="<n>", help="how many steps to show (20)")

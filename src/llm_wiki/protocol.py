@@ -148,7 +148,45 @@ REASONS = {
     INFRA: "Claude could not be reached, or the worker died; this says nothing about the wiki",
 }
 
+
+@dataclass(frozen=True)
+class Lock:
+    """What keeps two programs from doing the same thing at once. keeper.py takes them and says who has them."""
+
+    name: str
+    protects: str
+    holder: str
+    after_a_crash: str
+    ends: str  # what a person can do about it
+
+
+_DROPPED = "the system drops it with the program"
+BATCH_LOCK = Lock("batch", "one batch at a time chooses sources and starts sessions", "the driver of the batch",
+                  _DROPPED, "`llm-wiki batch stop` ends it in good order, `llm-wiki batch status` shows how far it is")
+QUESTION_LOCK = Lock("question", "one worker writes the state of this question",
+                     "its worker, or whoever cleans up after it", _DROPPED,
+                     "it ends by itself when the question has an answer or its time is over")
+WRITE_LOCK = Lock("write", "one program at a time changes files of the wiki, or undoes what was cut off",
+                  "any command that writes, for a moment", _DROPPED,
+                  "it ends by itself; who has to wait gives up after a minute")
+OPERATION_LOCK = Lock("operation", "one ingest, answer or lint pass at a time has open drafts",
+                      "nobody: it is a file that names the operation, taken and given back under the lock of a write",
+                      "it stays, with the drafts",
+                      "it goes with `llm-wiki op commit`, or `llm-wiki lint finish`. Or a person ends it: "
+                      "`llm-wiki op abandon --op <id> --reason "
+                      "<text>`")
+# Who holds one of them never takes one that comes before it. So nobody waits in a circle.
+LOCKS = (BATCH_LOCK, QUESTION_LOCK, WRITE_LOCK, OPERATION_LOCK)
+
 MACHINES = (WRITE, OPERATION, SESSION, SOURCE, BATCH, ASK)
+
+
+def locks() -> str:
+    """Return the locks as a table for the documentation."""
+    lines = ["| Lock | What it is for | Who holds it | After a crash | How it ends |", "|---|---|---|---|---|"]
+    lines += [f"| {lock.name} | {lock.protects} | {lock.holder} | {lock.after_a_crash} | {lock.ends} |"
+              for lock in LOCKS]
+    return "\n".join(lines)
 
 
 def table(machine: Machine) -> str:

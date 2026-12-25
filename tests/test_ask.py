@@ -11,7 +11,6 @@ import signal
 import subprocess
 import time
 from collections.abc import Callable, Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -19,9 +18,9 @@ from conftest import DERIVED, SOURCE, YEAST, page, run
 from test_crash import Snapshot, every_step
 
 from llm_wiki import (
-    background,
     filing,
     guard,
+    keeper,
     log,
     ops,
     pages,
@@ -575,11 +574,11 @@ def test_two_forget_the_same_question(wiki: Wiki, play: Behave, monkeypatch: pyt
     play()
     folder = record.folder(wiki.vault, ask(wiki)["ask"])
 
-    def gone_by_now(_: Path) -> bool:
+    def gone_by_now(*_: object) -> bool:
         shutil.rmtree(folder)
         return False
 
-    monkeypatch.setattr(background, "is_held", gone_by_now)
+    monkeypatch.setattr(keeper, "is_held", gone_by_now)
     record.forget_old(wiki.vault)
     assert not folder.exists()
 

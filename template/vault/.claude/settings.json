@@ -10,6 +10,7 @@
       "Bash(.llm-wiki/bin/llm-wiki op *)",
       "Bash(.llm-wiki/bin/llm-wiki status*)",
       "Bash(.llm-wiki/bin/llm-wiki history*)",
+      "Bash(.llm-wiki/bin/llm-wiki locks*)",
       "Bash(.llm-wiki/bin/llm-wiki doctor*)",
       "Edit(/.work/ops/*/staging/**)"
     ],

@@ -345,10 +345,11 @@ def _marked(names: Collection[str]) -> list[int]:
     """Return the programs that have the id of one of these sessions in their environment."""
     if (_PROC / "self" / "environ").exists():
         found = []
-        for path in _PROC.glob("[0-9]*/environ"):
+        # Not with glob: before Python 3.13 it fails if a program ends at that moment.
+        for pid in [int(name) for name in os.listdir(_PROC) if name.isdecimal()]:  # noqa: PTH208
             with contextlib.suppress(OSError):  # it belongs to somebody else, or has just ended
-                if _names(path.read_bytes().split(b"\0"), names):
-                    found.append(int(path.parent.name))
+                if _names((_PROC / str(pid) / "environ").read_bytes().split(b"\0"), names):
+                    found.append(pid)
     else:  # macOS shows the environment behind the command, with spaces between everything
         found = [pid for pid, line in _processes("command=", "-E") if _names(
             re.findall(rf"(?:^|\s)({MARK}=.*?)(?=\s\w+=|$)".encode(), line.encode()), names)]

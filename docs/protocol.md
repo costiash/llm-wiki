@@ -56,6 +56,22 @@ Every session gets an id before it starts. The batch writes the id down first (f
 - **Whose operation is this?** An operation keeps the id of the session that began it. The clean-up abandons only operations of its own sessions, and never one that a person began, not even for the same source.
 - **Was the write done?** An interrupted write is undone first, then the batch looks whether the page is there.
 
+## The keeper of locks
+
+Some things only one program may do at a time. `src/llm_wiki/keeper.py` keeps every lock of a wiki, and no other code takes one. `llm-wiki locks` says who holds what, since when, and how that ends.
+
+| Lock | What it is for | Who holds it | After a crash | How it ends |
+|---|---|---|---|---|
+| batch | one batch at a time chooses sources and starts sessions | the driver of the batch | the system drops it with the program | `llm-wiki batch stop` ends it in good order, `llm-wiki batch status` shows how far it is |
+| question | one worker writes the state of this question | its worker, or whoever cleans up after it | the system drops it with the program | it ends by itself when the question has an answer or its time is over |
+| write | one program at a time changes files of the wiki, or undoes what was cut off | any command that writes, for a moment | the system drops it with the program | it ends by itself; who has to wait gives up after a minute |
+| operation | one ingest, answer or lint pass at a time has open drafts | nobody: it is a file that names the operation, taken and given back under the lock of a write | it stays, with the drafts | it goes with `llm-wiki op commit`, or `llm-wiki lint finish`. Or a person ends it: `llm-wiki op abandon --op <id> --reason <text>` |
+
+- **There is no server.** The first three locks belong to a program, and the system itself drops them when that program ends, also when it is killed. So none of the three outlives a crash, and nobody has to watch the keeper. Only the lock of an operation stays, because drafts hang on it.
+- **One order.** A program that holds a lock never takes one that stands above it in the table. So two programs cannot wait for each other in a circle.
+- **Every wait has an end.** Who does not get a lock in time says who is in the way, and changes nothing.
+- **A holder shows itself.** It writes its process, its command and the time into the lock, and wipes that when it lets go. That is for people only: whether a lock is held, only the system decides.
+
 ## The chain of custody
 
 Every step that changes the wiki adds one line to `.custody/ops.jsonl`: a new source, an ingest, a filed answer, each repair of a lint pass, a sign-off, an upgrade. The line is written in the same transaction as the change, by the only code that can write. So there is no change without a line, and no line without its change. (`adopt` copies the old sources first, and the line names them. If it is killed before that, no page and no list knows of them, and the next `adopt` goes on.) A write that says nothing about itself is refused; the one exception is an answer that begins to wait in the queue, which is no part of the wiki yet.

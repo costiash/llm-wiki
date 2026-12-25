@@ -263,6 +263,23 @@ def test_a_judge_that_falls_silent_is_asked_once_more(installed: Wiki, claude: C
     assert (answer.data, answer.problem) == (None, "the session fell silent and was stopped (asked 2 times)")
 
 
+def test_a_program_that_ends_while_somebody_looks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("self", "11", "12"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "environ").write_bytes(f"{MARK}=x-1\0".encode())
+    read, look = Path.read_bytes, Path.stat
+
+    def there(path: Path) -> Path:
+        if path.parent.name == "11":
+            raise ProcessLookupError(3, "No such process")
+        return path
+
+    monkeypatch.setattr(Path, "read_bytes", lambda self: read(there(self)))
+    monkeypatch.setattr(Path, "stat", lambda self, **how: look(there(self), **how))
+    monkeypatch.setattr("llm_wiki.session._PROC", tmp_path)
+    assert _marked(["x-1"]) == [12]
+
+
 @pytest.mark.parametrize("proc", [True, pytest.param(False, marks=pytest.mark.skipif(
     not Path("/proc/self/environ").exists(), reason="the other case looks with the real ps"))])
 def test_only_our_own_variable_names_a_session(

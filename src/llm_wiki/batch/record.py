@@ -8,11 +8,11 @@ from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from llm_wiki import background, pages, protocol, signoff, sources, state
+from llm_wiki import keeper, pages, protocol, signoff, sources, state
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.log import one_line
 from llm_wiki.paths import Vault
-from llm_wiki.protocol import BATCH, SOURCE
+from llm_wiki.protocol import BATCH, BATCH_LOCK, SOURCE
 from llm_wiki.sources import Source
 from llm_wiki.state import Wiki
 
@@ -147,7 +147,7 @@ def names(rows: Sequence[Source]) -> str:
 
 def driving(vault: Vault) -> AbstractContextManager[None]:
     """Hold the lock of the batch."""
-    return background.holding(vault.batch / "lock", "a batch is running already; `batch status` shows it")
+    return keeper.holding(vault, BATCH_LOCK, "a batch is running already; `batch status` shows it")
 
 
 def look(vault: Vault) -> tuple[Batch | None, bool]:
@@ -159,4 +159,4 @@ def look(vault: Vault) -> tuple[Batch | None, bool]:
 
 
 def is_running(vault: Vault) -> bool:
-    return background.is_held(vault.batch / "lock")
+    return keeper.is_held(vault, BATCH_LOCK)

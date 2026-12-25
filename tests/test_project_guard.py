@@ -276,6 +276,7 @@ git --work-tree=llm-wiki checkout .
 """
 
 ALLOWED = r"""
+TOOL locks
 ls -la
 ls llm-wiki/raw
 stat llm-wiki/raw/a.md

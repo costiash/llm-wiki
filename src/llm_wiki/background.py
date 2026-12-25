@@ -1,54 +1,13 @@
-"""Programs that go on without the terminal, and the locks that show whether they still run."""
+"""Programs that go on without the terminal."""
 
 from __future__ import annotations
 
-import fcntl
-import os
 import shutil
 import subprocess
-import time
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from llm_wiki.errors import RefusedError
 from llm_wiki.paths import Vault
-
-_WAIT = 2.0
-
-
-@contextmanager
-def holding(lock: Path, busy: str) -> Iterator[None]:
-    """Hold a lock. The system drops it when this process ends, however it ends. `busy`: what to say if it is taken."""
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o666)  # a clone can bring a link along
-    try:
-        deadline = time.monotonic() + _WAIT  # somebody who looks holds it for a moment
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise RefusedError(busy) from None
-                time.sleep(0.05)
-        yield
-    finally:
-        os.close(fd)
-
-
-def is_held(lock: Path) -> bool:
-    try:
-        fd = os.open(lock, os.O_RDWR)
-    except FileNotFoundError:
-        return False
-    try:
-        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return True
-    finally:
-        os.close(fd)
-    return False
 
 
 def start(

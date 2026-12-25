@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
-from llm_wiki import custody, state
+from llm_wiki import custody, keeper, state
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.paths import Vault
 
@@ -346,7 +346,7 @@ def _undo_all(vault: Vault) -> list[RolledBack]:
 @contextmanager
 def writing(vault: Vault) -> Iterator[Writer]:
     """Take the write lock and undo whatever a crash left unfinished, saying so."""
-    with state.exclusive(vault):
+    with keeper.writing(vault):
         for result in _undo_all(vault):
             print(f"llm-wiki: {result}", file=sys.stderr)
         yield Writer(vault)
@@ -358,5 +358,5 @@ def unfinished(vault: Vault) -> bool:
 
 
 def recover(vault: Vault) -> list[RolledBack]:
-    with state.exclusive(vault):
+    with keeper.writing(vault):
         return _undo_all(vault)

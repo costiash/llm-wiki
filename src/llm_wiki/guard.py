@@ -202,7 +202,7 @@ _ASK_OPTIONS = ("--accept-partial", "--over-balance", "--retry-failed", "--appro
                 "--attempts")
 _ASK_COMMANDS = ("baseline", "checkpoint", "adopt", "uninstall")
 # What a session of the project may start, and what it can do with raw/.
-_FROM_OUTSIDE = ("init", "upgrade", "uninstall", "doctor", "status", "add", "ask", "queue", "audit")
+_FROM_OUTSIDE = ("init", "upgrade", "uninstall", "doctor", "status", "locks", "add", "ask", "queue", "audit")
 _READ_TOOLS = ("Read", "Glob", "Grep")
 _RAW_IS_CLOSED = ("raw/ holds the sources as they came in, .work/ holds drafts, and .custody/ what was "
                   "found in them; nobody has checked that. "
@@ -2797,7 +2797,7 @@ class _Judge:
             return Decision(DENY, f"`llm-wiki {names[0]}` works on the wiki, and that needs a session of its own. A "
                                   f"person starts Claude in {self.root}. Do not look for a way around this")
         # These steps leave nothing to a person.
-        harmless = names[:1] in (["status"], ["history"], ["doctor"]) or (
+        harmless = names[:1] in (["status"], ["history"], ["locks"], ["doctor"]) or (
             names[:1] == ["op"] and names[1:2] and names[1] in {
             "validate", "verify", "stage", "figure", "drop", "begin", "decline"}) or (
             names[:1] == ["lint"] and names[1:2] and names[1] in {"begin", "detect", "finish"}) or (

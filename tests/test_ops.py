@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from conftest import DERIVED, DONE, PROOFING, SOURCE, YEAST, page
 
-from llm_wiki import cli, log, ops, pages, state, tx, validate
+from llm_wiki import cli, keeper, log, ops, pages, state, tx, validate
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.paths import Vault
 from llm_wiki.state import Operation, Wiki
@@ -111,8 +111,8 @@ def test_of_many_begins_at_once_one_wins(wiki: Wiki) -> None:
 
 
 def test_a_writer_waits_for_the_lock_and_gives_up_in_the_end(wiki: Wiki) -> None:
-    with state.exclusive(wiki.vault):
-        with pytest.raises(RefusedError, match="another llm-wiki command"), state.exclusive(wiki.vault, seconds=0.1):
+    with keeper.writing(wiki.vault):
+        with pytest.raises(RefusedError, match="another llm-wiki command"), keeper.writing(wiki.vault, seconds=0.1):
             pass
         waiting = threading.Thread(target=ops.begin, args=(wiki, "ingest", "x"))
         waiting.start()
@@ -559,7 +559,7 @@ def test_undoing_works_when_a_folder_is_gone_or_a_name_is_very_long(wiki: Wiki) 
 def test_a_running_write_is_never_undone_by_somebody_else(wiki: Wiki, command: Callable[[Vault], object]) -> None:
     live = wiki.vault.page(YEAST)
     wiki.vault.state.mkdir()
-    with state.exclusive(wiki.vault):
+    with keeper.writing(wiki.vault):
         folder = unfinished(wiki, {live: b"half"})
         other = threading.Thread(target=command, args=(wiki.vault,))
         other.start()
@@ -700,7 +700,7 @@ def test_the_recover_command(wiki: Wiki) -> None:
 def test_exit_codes(wiki: Wiki, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.chdir(wiki.vault.root)
     assert cli.main(["recover"]) == 0
-    monkeypatch.setattr(state, "FLOCK_SECONDS", 0)
+    monkeypatch.setattr(keeper, "WAIT_TO_WRITE", 0)
     for error, code in ((RefusedError("no", ["why"]), 1), (WikiError("broken"), 2), (PermissionError("denied"), 2),
                         (KeyError("a bug"), 2)):
         def fail(_: object, error: Exception = error) -> None:

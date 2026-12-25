@@ -10,7 +10,22 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from llm_wiki import clock, custody, index, log, pages, protocol, rules, schema, session, state, tx, validate, verdict
+from llm_wiki import (
+    clock,
+    custody,
+    index,
+    keeper,
+    log,
+    pages,
+    protocol,
+    rules,
+    schema,
+    session,
+    state,
+    tx,
+    validate,
+    verdict,
+)
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.paths import SYSTEM_PAGES, Vault
 from llm_wiki.state import Operation, Wiki
@@ -62,14 +77,7 @@ def begin(  # noqa: PLR0913 - what an operation is about differs from kind to ki
         for name, data in (drafts or {}).items():
             state.write_new(vault.staging(operation.id) / name, data)
         state.save_operation(vault, operation)
-        # An empty lock file is a begin that died before it wrote its name.
-        vault.op_lock.unlink(missing_ok=True)
-        try:
-            state.write_new(vault.op_lock, state.dump_json(vars(operation.holder)))
-        except BaseException:
-            vault.op_lock.unlink(missing_ok=True)
-            raise
-        state.sync_folder(vault.state)
+        keeper.take_operation(vault, operation.holder)
         return operation
 
 

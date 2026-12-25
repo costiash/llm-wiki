@@ -27,6 +27,7 @@ The tool is `.llm-wiki/bin/llm-wiki`:
 - `ask …`: how a session of the project asks a question and gets a checked answer. In here, `/wiki-query` is for that
 - `queue …`: the checked answers from the project that wait to be filed. `/wiki-file-reviewed` goes through them; `queue drop <id> --reason <text>` takes one out
 - `baseline declare`, `checkpoint`, `op abandon`: a person decides about these. Offer them, and never answer for the person
+- `locks`: who works on the wiki right now, since when, and how that ends
 - `history <page>`: how a page came to be, for a person who asks. What it shows was found in drafts, and is no source
 - `doctor`: check that everything the wiki needs works
 - `recover`: undo a write that a crash cut off

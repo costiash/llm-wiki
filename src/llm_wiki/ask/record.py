@@ -11,12 +11,12 @@ from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from llm_wiki import background, protocol, state
+from llm_wiki import keeper, protocol, state
 from llm_wiki.ask.draft import Verified
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.log import one_line
 from llm_wiki.paths import Vault
-from llm_wiki.protocol import ASK
+from llm_wiki.protocol import ASK, QUESTION_LOCK
 
 ID = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{6}")
 KEEP_DAYS = 30
@@ -115,17 +115,19 @@ def load_answer(vault: Vault, ask: str) -> Verified:
 
 def working(vault: Vault, ask: str) -> AbstractContextManager[None]:
     """Hold the lock of a question, as its worker does."""
-    return background.holding(folder(vault, ask) / "lock", f"somebody works on the question {ask} already")
+    folder(vault, ask)  # refuses what is no id, before anything is made there
+    return keeper.holding(vault, QUESTION_LOCK, f"somebody works on the question {ask} already", question=ask)
 
 
 def is_worked_on(vault: Vault, ask: str) -> bool:
-    return background.is_held(folder(vault, ask) / "lock")
+    folder(vault, ask)
+    return keeper.is_held(vault, QUESTION_LOCK, ask)
 
 
 def running(vault: Vault) -> list[str]:
     """Return the questions whose worker lives."""
     return [path.name for path in sorted(vault.asks.glob("*")) if ID.fullmatch(path.name)
-            and background.is_held(path / "lock")]
+            and is_worked_on(vault, path.name)]
 
 
 def asked_for(vault: Vault, audit: str) -> list[Ask]:
@@ -147,6 +149,7 @@ def forget_old(vault: Vault) -> None:
                 paths = list(home.glob("*"))
         for path in paths:
             with contextlib.suppress(OSError):  # somebody else forgets it at the same moment, or it is no folder
-                if ID.fullmatch(path.name) and not path.is_symlink() and not background.is_held(path / "lock") and (
+                if ID.fullmatch(path.name) and not path.is_symlink() and not (
+                        home == vault.asks and is_worked_on(vault, path.name)) and (
                         time.time() - path.stat().st_mtime > KEEP_DAYS * 86400):
                     shutil.rmtree(path, ignore_errors=True)

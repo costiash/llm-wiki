@@ -101,7 +101,7 @@ In a session of the **wiki**:
 
 If the wiki does not know something, it says so. If the second session still finds something wrong after three tries, you get no answer, and the reason. That happens most with a very wide question to a large wiki: ask for less at once, or use `/wiki-audit`, which splits it.
 
-In a terminal, in the project's folder or in the wiki's: `llm-wiki status` shows what is in the wiki and what is open, and `llm-wiki doctor` checks everything it depends on. `llm-wiki history <page>` tells how a page came to be: from which source or question, which models wrote and checked it, what they found, and whether somebody changed it past the tool. `llm-wiki --help` lists the other commands.
+In a terminal, in the project's folder or in the wiki's: `llm-wiki status` shows what is in the wiki and what is open, and `llm-wiki doctor` checks everything it depends on. If the wiki is busy, `llm-wiki locks` says who works on it, since when, and how that ends. `llm-wiki history <page>` tells how a page came to be: from which source or question, which models wrote and checked it, what they found, and whether somebody changed it past the tool. `llm-wiki --help` lists the other commands.
 
 ## What it costs
 

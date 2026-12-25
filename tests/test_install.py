@@ -998,7 +998,8 @@ def test_what_the_settings_of_the_wiki_hold(installed: Wiki) -> None:
     assert settings["autoMemoryEnabled"] is False
     assert set(settings["permissions"]["allow"]) == {
         "Bash(.llm-wiki/bin/llm-wiki op *)", "Bash(.llm-wiki/bin/llm-wiki status*)",
-        "Bash(.llm-wiki/bin/llm-wiki history*)", "Bash(.llm-wiki/bin/llm-wiki doctor*)",
+        "Bash(.llm-wiki/bin/llm-wiki history*)", "Bash(.llm-wiki/bin/llm-wiki locks*)",
+        "Bash(.llm-wiki/bin/llm-wiki doctor*)",
         "Edit(/.work/ops/*/staging/**)"}
     assert set(settings["permissions"]["ask"]) == {"Edit(/CHARTER.md)", "Edit(/guidance/**)", "Edit(/llm-wiki.yaml)"}
     assert set(settings["permissions"]["deny"]) == {"WebFetch", "WebSearch", *(f"Edit(/{path})" for path in (

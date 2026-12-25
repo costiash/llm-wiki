@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
 import stat
-import time
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from functools import cached_property
@@ -19,8 +16,6 @@ from typing import Any
 from llm_wiki import clock, config, schema
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.paths import Vault, find_vault, own_vault
-
-FLOCK_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -80,34 +75,6 @@ def replace_file(path: Path, data: bytes, mode: int = 0o666) -> None:
     write_new(temporary, data, mode)
     temporary.replace(path)
     sync_folder(path.parent)
-
-
-@contextmanager
-def exclusive(vault: Vault, seconds: float = FLOCK_SECONDS) -> Iterator[None]:
-    """Hold the write lock. The system drops it when the process ends, however it ends."""
-    if not vault.wiki.is_dir():
-        raise WikiError(f"{vault.wiki} is missing, and with it all pages. Put it back, from git or from a copy. To go "
-                        "on without them, make an empty folder there")
-    # What is left of a write gets deleted, and through a link that would be files of somebody else. A clone can bring
-    # such a link along.
-    if link := next((path for path in (vault.wiki, vault.state, vault.transactions, vault.ledger_lock)
-                     if path.is_symlink()), None):
-        raise WikiError(f"{link} is a link to another place, so nothing is written")
-    vault.state.mkdir(exist_ok=True)
-    fd = os.open(vault.ledger_lock, os.O_RDWR | os.O_CREAT, 0o666)
-    try:
-        deadline = time.monotonic() + seconds
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise RefusedError("another llm-wiki command is writing; try again in a moment") from None
-                time.sleep(0.05)
-        yield
-    finally:
-        os.close(fd)
 
 
 def dump_json(data: object) -> bytes:

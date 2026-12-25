@@ -17,14 +17,14 @@ from typing import Any
 import pytest
 from conftest import DERIVED, PROOFING, SOURCE, YEAST, page
 
-from llm_wiki import ops, pages, state, tx
+from llm_wiki import keeper, ops, pages, state, tx
 from llm_wiki.errors import RefusedError
 from llm_wiki.lint import apply, findings, passes
 from llm_wiki.lint.apply import Choice
 from llm_wiki.state import Wiki
 
 # Deleting folders happens in shutil, so a crash in there counts too.
-TRACED = {tx.__file__, state.__file__, ops.__file__, shutil.__file__}
+TRACED = {tx.__file__, state.__file__, keeper.__file__, ops.__file__, shutil.__file__}
 Files = dict[str, bytes]
 SECOND = "derived-2026-01-03-salt"
 
@@ -327,7 +327,8 @@ def test_a_repair_killed_at_any_line_is_all_or_nothing(
     linted: tuple[Wiki, str], monkeypatch: pytest.MonkeyPatch, number: int, choice: Choice,
 ) -> None:
     wiki, op_id = linted
-    monkeypatch.setattr(sys.modules[__name__], "TRACED", {tx.__file__, state.__file__, apply.__file__, passes.__file__})
+    monkeypatch.setattr(sys.modules[__name__], "TRACED", {
+        tx.__file__, state.__file__, keeper.__file__, apply.__file__, passes.__file__})
 
     def repair() -> None:
         apply.approved(wiki, op_id, [number], choice)
