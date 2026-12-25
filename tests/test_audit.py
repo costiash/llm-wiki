@@ -773,7 +773,7 @@ def test_what_is_on_the_page(steps: Steps) -> None:
     files = [link for link in links if not link.startswith("#")]
     assert len(files) == 3
     assert all((steps.folder / link).is_file() for link in files)
-    assert text.index("Give the dough") < text.index("Keep in mind") < text.index("What the wiki says")
+    assert text.index("Give the dough") < text.index("<h2>Keep in mind") < text.index("<h2>What the wiki says")
     assert not re.search(r"<script|src=|@import|url\(|https?:", text), "the page loads and runs nothing"
 
 
@@ -929,6 +929,30 @@ def test_the_names_of_pages() -> None:
         "entity-2026-01-02-salt": "entity-2026-01-02-salt"}
 
 
+@pytest.mark.parametrize(("question", "start"), [
+    ("How long should rye rise?", None),
+    ("-5 degrees, or 20?\n\n## Why\n" + "- it is flat\n" * 30, "-5 degrees, or 20? Why it is flat it is flat"),
+    ("```python\nx = 1\n```\n" + "It is flat. " * 40, "x = 1 It is flat."),
+    ("x" * 500, "x" * 180), ("Why is it <b>flat</b>? " * 30, "Why is it <b>flat</b>? Why"),
+    ("\n" * 20 + "Why?\n" + "\n" * 20 + "And when?", "Why? And when?"),
+])
+def test_a_long_question_is_folded(steps: Steps, question: str, start: str | None) -> None:
+    steps.write(audit.QUESTION, question)
+    steps.write(audit.ANSWER, WITH_CODE if "```" in question else ANSWER)
+    steps("render")
+    text = steps.read(audit.PAGE)
+    shown = re.search(r'<details class="asked"><summary>.*?<span class="start">(.*?)</span></summary>(.*?)</details>',
+                      text, re.DOTALL)
+    assert bool(shown) == (start is not None) == ('<div class="asked">' not in text)
+    if shown and start is not None:
+        said = html.unescape(shown[1])
+        assert said.startswith(start)
+        assert len(said) <= 182
+        whole = "".join(seen(shown[2]).split())
+        words = re.sub(r"^(?:## |- |```.*)", "", question, flags=re.MULTILINE)
+        assert whole == "".join(words.split()), "all of it is there"
+
+
 def test_paper_is_white() -> None:
     assert audit_style.STYLE.count("color-scheme: dark)") == 1
     assert "@media screen and (prefers-color-scheme: dark)" in audit_style.STYLE
@@ -941,10 +965,8 @@ def _light(colour: str) -> float:
 
 
 @pytest.mark.parametrize(("text", "behind"), [
-    ("ink", "paper"), ("ink", "sunken"), ("ink", "care-wash"), ("ink-soft", "paper"), ("ink-soft", "care-wash"),
-    ("link", "paper"), ("link", "care-wash"), ("care", "care-wash"), ("stage-ink", "stage"),
-    ("stage-ink", "stage-raised"), ("stage-soft", "stage"), ("signal", "stage"), ("signal", "stage-raised"),
-    ("signal-ink", "signal"),
+    *((text, behind) for text in ("ink", "ink-soft", "link") for behind in ("sheet", "desk", "well", "care-wash")),
+    ("care", "care-wash"), ("gap", "sheet"), ("on-thread", "thread"),
 ])
 def test_everything_can_be_read(text: str, behind: str) -> None:
     """WCAG AA wants 4.5, in the light and in the dark."""

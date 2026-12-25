@@ -31,6 +31,8 @@ _AT_END = re.compile(r"\s*(?:(?P<link>\[\[[^\[\]|#\n]+\]\])|(?<!`)`(?P<code>[^`\
 # Only behind the end of a sentence is it certain that a link is no part of it: `The dough needs [[page]].`
 _SENTENCE = re.compile(r"[.!?\u2026][)\]\"'\u201d\u2019*]*\s*\Z")
 _NO_END = re.compile(r"\b(?:cf|vs|etc|al|no|fig|eq|sec|ch|pp?|approx|ca|see|[a-z])\.\s*\Z", re.IGNORECASE)
+_AT_START = re.compile(r"^[ \t]*(?:(?:#{1,6}|[-*+>])[ \t]+|`{3,}.*)", re.MULTILINE)  # signs that say how a line looks
+_LONG_QUESTION = 360
 _NOTHING = re.compile(r"\W*(?:none|n/a)?\W*", re.IGNORECASE)
 
 
@@ -69,8 +71,8 @@ def render(wiki: Wiki, audit: Audit, question: str, found: Evidence, checked: tu
         style=STYLE, asked=_typed(question), text=text,
         meter="".join('<i class="full"></i>' for _ in found.answers) + "<i></i>" * len(found.left_out),
         backing=f"{len(found.answers)} of {asked} question{'s' * (asked != 1)} answered and checked", origin=origin,
-        index="".join(f'<li><a href="#{each.id}">{html.escape(each.title)} <span>{each.count}</span></a></li>'
-                      for each in sections),
+        index="".join(f'<li class="{each.kind}"><a href="#{each.id}">{html.escape(each.title)} '
+                      f"<span>{each.count}</span></a></li>" for each in sections),
         body="\n".join(f'<section id="{each.id}" class="{each.kind}">\n<h2>{html.escape(each.title)}</h2>\n'
                        f"{each.body}\n</section>" for each in sections), audit=html.escape(audit.id))
 
@@ -126,7 +128,7 @@ class _Page:
                         + f"<p>{inline(said, self.link)}</p>" + (f'<div class="notes">{notes}</div>' if notes else "")
                         + "</li>")
         return _Section(id_, title, str(len(items)), (f'<p class="about">{about}</p>' if about else "")
-                        + f'<ul class="rows">{"".join(rows)}</ul>')
+                        + f'<ol class="rows">{"".join(rows)}</ol>')
 
     def questions(self) -> str:
         answered = (_fold(answer.question, "checked", "", "".join(
@@ -148,9 +150,20 @@ class _Page:
 
 
 def _typed(question: str) -> str:
-    """Return the question as it was typed. The title of the page comes below it, so it has no headings."""
+    """Return the question as it was typed. The title of the page comes below it, so it has no headings.
+
+    A long one is folded, or the answer would be far down.
+    """
     shown = blocks(question, lambda _, __, whole: html.escape(whole), typed=True)
-    return shown.replace("<h4>", '<p class="head">').replace("</h4>", "</p>")
+    shown = shown.replace("<h4>", '<p class="head">').replace("</h4>", "</p>")
+    if len(question) <= _LONG_QUESTION and question.count("\n") <= _LONG_QUESTION // 40:
+        return f'<div class="asked"><p class="label">You asked</p><div class="flow">{shown}</div></div>'
+    plain = one_line(_AT_START.sub("", question))
+    start = plain[:_LONG_QUESTION // 2]
+    if len(start) < len(plain):
+        start = f"{start.rpartition(' ')[0] or start} \u2026"
+    return ('<details class="asked"><summary><span class="label">You asked</span> '
+            f'<span class="start">{html.escape(start)}</span></summary><div class="flow">{shown}</div></details>')
 
 
 def names(slugs: Collection[str]) -> dict[str, str]:
@@ -244,31 +257,27 @@ _FRAME = """<!DOCTYPE html>
 <style>{style}</style>
 </head>
 <body>
-<a class="skip" href="#content">Skip to what is behind the answer</a>
+<a class="skip" href="#content">Skip to the answer</a>
 <main>
-<div class="stage">
-<header class="bar"><span><strong>{name}</strong>, audit of the wiki</span><span>{day}</span></header>
-<div class="opening">
-<div>
-<div class="asked flow">{asked}</div>
+<div class="side">
+<div class="claim">
+<header class="from"><strong>{name}</strong> <span>Audit of the wiki, {day}</span></header>
+{asked}
 <h1>{title}</h1>
-<div class="answer flow">{text}</div>
-</div>
 <aside class="backing" aria-label="How well this is backed">
-<div class="meter" aria-hidden="true">{meter}</div>
+<div class="chain" aria-hidden="true">{meter}</div>
 <strong>{backing}</strong>
 <p>{origin}</p>
 </aside>
 </div>
+<nav class="way" aria-label="On this page"><ul>{index}</ul></nav>
 </div>
-<div class="layout">
-<nav class="index" aria-label="On this page"><ul>{index}</ul></nav>
-<div class="body" id="content" tabindex="-1">
+<div class="proof" id="content" tabindex="-1">
+<div class="answer flow">{text}</div>
 {body}
-</div>
+<footer><p>Audit {audit}. A program made this page.</p></footer>
 </div>
 </main>
-<footer><p>Audit {audit}. A program made this page.</p></footer>
 </body>
 </html>
 """
