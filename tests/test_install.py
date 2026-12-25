@@ -6,19 +6,21 @@ import io
 import json
 import os
 import re
-import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import time
+import zipfile
 from collections.abc import Callable
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
 import pytest
-from conftest import CONFIG, HOOKS, YEAST, HookCase, page
+from conftest import CONFIG, HOOKS, YEAST, HookCase, page, run
 from pdf_file import BODY, build
 
 from llm_wiki import child, cli, config, log, ops, readers, sources, state, status, validate
@@ -29,58 +31,21 @@ from llm_wiki.paths import Vault
 from llm_wiki.state import Wiki
 
 VAULT_FILES = {
-    ".claude/rules/neutrality.md", ".claude/settings.json", ".gitattributes", ".gitignore", ".llm-wiki/bin/llm-wiki",
-    ".llm-wiki/installed.json", ".llm-wiki/llm-wiki.pyz", ".obsidian/app.json", ".obsidian/core-plugins.json",
-    ".obsidian/graph.default.json", ".obsidian/graph.json", "CHARTER.md", "CLAUDE.md", "guidance/ingest.md",
-    "guidance/query.md", "guidance/selection.md", "llm-wiki.yaml", "raw/.gitkeep", "wiki/derived/.gitkeep",
-    "wiki/index.md", "wiki/log.md", "wiki/.state/pages.json", "wiki/.state/sources.json",
+    ".claude/agents/citation-verifier.md", ".claude/agents/coverage-verifier.md",
+    ".claude/agents/neutrality-auditor.md", ".claude/rules/citation-rubric.md", ".claude/rules/neutrality.md",
+    ".claude/settings.json", ".claude/skills/wiki-ingest/SKILL.md", ".claude/skills/wiki-query/SKILL.md",
+    ".gitattributes", ".gitignore", ".llm-wiki/bin/llm-wiki", ".llm-wiki/installed.json", ".llm-wiki/llm-wiki.pyz",
+    ".obsidian/app.json", ".obsidian/core-plugins.json", ".obsidian/graph.default.json", ".obsidian/graph.json",
+    "CHARTER.md", "CLAUDE.md", "guidance/ingest.md", "guidance/query.md", "guidance/selection.md", "llm-wiki.yaml",
+    "raw/.gitkeep", "wiki/derived/.gitkeep", "wiki/index.md", "wiki/log.md", "wiki/.state/pages.json",
+    "wiki/.state/sources.json",
 }
 PROJECT_FILES = {".claude/rules/llm-wiki.md", ".claude/settings.json"}
+WELL = child.Question("Well?", {}, "sonnet")
 
 
 def tree(folder: Path) -> set[str]:
     return {path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()}
-
-
-@pytest.fixture
-def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Return a git repository with one file in it, in a home folder of its own."""
-    folder = tmp_path / "home" / "bakery"
-    (folder / ".git").mkdir(parents=True)
-    (folder / "README.md").write_text("bread\n")
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    return folder
-
-
-@pytest.fixture
-def installed(project: Path) -> Wiki:
-    init.write(init.plan(project, name="Bread"))
-    return state.open_wiki(project)
-
-
-@pytest.fixture
-def claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
-    folder = tmp_path / "bin"
-    folder.mkdir()
-    program = folder / "claude"
-    command = shlex.join([sys.executable, str(Path(__file__).with_name("fake_claude.py"))])
-    program.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
-    program.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
-
-    def behave(mode: str = "good", name: str = "Bread", version: str = "2.1.354 (Claude Code)") -> None:
-        monkeypatch.setenv("FAKE_CLAUDE", mode)
-        monkeypatch.setenv("FAKE_NAME", name)
-        monkeypatch.setenv("FAKE_VERSION", version)
-
-    behave()
-    return behave
-
-
-def run(wiki: Wiki, *arguments: str, folder: Path | None = None) -> subprocess.CompletedProcess[str]:
-    """Run the installed copy, the way a person does."""
-    return subprocess.run([wiki.vault.launcher, *arguments], cwd=folder or wiki.vault.root, capture_output=True,
-                          text=True, check=False)
 
 
 # init
@@ -327,7 +292,7 @@ def test_every_file_is_filled_in_and_parses(installed: Wiki) -> None:
 def test_the_instructions_name_only_what_exists(installed: Wiki) -> None:
     root = installed.vault.root
     text = "\n".join(path.read_text() for path in [*root.rglob("*.md"), *(root.parent / ".claude").rglob("*.md")])
-    for later in ("/wiki-", "op begin", "op stage", "guard", "lint begin", "ask start", "baseline declare"):
+    for later in ("/wiki-lint", "/wiki-batch", "/wiki-file", "lint begin", "ask start", "queue ", "llm-wiki batch"):
         assert later not in text, later
     assert len((root / "CLAUDE.md").read_text().splitlines()) < 200
 
@@ -371,12 +336,16 @@ def test_the_bundle_is_the_same_every_time_and_holds_the_licence(
     first = bundle.build()
     copy = tmp_path / "llm_wiki"
     shutil.copytree(bundle.PACKAGE, copy)
+    (copy / "__pycache__").mkdir(exist_ok=True)
+    (copy / "__pycache__" / "cli.cpython-310.pyc").write_bytes(b"x")
     for path in copy.rglob("*"):
         os.utime(path, (1, 1))
     monkeypatch.setattr(bundle, "PACKAGE", copy)
     assert bundle.build() == first
-    assert b"llm_wiki/_vendor/yaml/LICENSE" in first
-    assert b"__pycache__" not in first
+    names = zipfile.ZipFile(io.BytesIO(first)).namelist()
+    assert "llm_wiki/_vendor/yaml/LICENSE" in names
+    assert "llm_wiki/guard.py" in names
+    assert not [name for name in names if "__pycache__" in name or name.endswith(".pyc")]
 
 
 def test_git_ignores_working_files_and_keeps_records(installed: Wiki) -> None:
@@ -602,7 +571,7 @@ def test_a_session_start_always_says_something(installed: Wiki) -> None:
     vault.op_lock.write_text(r'{"id": "\ud800", "kind": "ingest", "subject": "x", "started": "x"}')
     vault.ops_ledger.write_text("[" * 200_000)
     damaged = run(installed, "status", "--session")
-    assert (damaged.returncode, damaged.stderr, damaged.stdout.count("Damaged: ")) == (0, "", 4)
+    assert (damaged.returncode, damaged.stderr, damaged.stdout.count("Damaged: ")) == (0, "", 3)
     assert "operation \\ud800" in damaged.stdout
     vault.config.unlink()
     os.mkfifo(vault.config)
@@ -628,7 +597,7 @@ def test_a_fresh_wiki_passes(installed: Wiki) -> None:
     assert levels(installed, doctor.NOTE, ask_claude=True) == []
     done = run(installed, "doctor")
     assert (done.returncode, done.stdout.splitlines()[-1]) == (0, "This wiki works.")
-    call = json.loads((installed.vault.root / "fake-claude-call.json").read_text())["arguments"]
+    call = json.loads((installed.vault.root / "fake-claude-call-citation-verifier.json").read_text())["arguments"]
     assert call[call.index("--model") + 1] == "sonnet", "the model of the verifiers"
     assert "did not start a Claude session" in levels(installed, doctor.NOTE)[0]
     (installed.vault.root.parent / ".llm-wiki-new-x").mkdir()
@@ -652,7 +621,7 @@ def test_doctor_finds_what_changed(installed: Wiki, tmp_path: Path) -> None:
     problems = "\n".join(levels(changed, doctor.PROBLEM))
     for part in ("missing file of the tool: .claude/rules/neutrality.md", "has a new models",
                  "no longer holds these rules, which protect the wiki: Edit(/raw/**), Edit(/wiki/**)",
-                 "no longer runs `llm-wiki status --session`",
+                 "no longer runs `llm-wiki status --session`", "no longer runs `llm-wiki guard`",
                  "missing file for the project's sessions: .claude/settings.json",
                  "Pages the tool did not write: source-kim2021-oats",
                  "Sources changed since they were added: raw/a.md"):
@@ -752,6 +721,54 @@ def test_missing_parts_are_a_problem(installed: Wiki, gone: str, named: str) -> 
     assert f"missing, or cannot be opened: {named}" in levels(installed, doctor.PROBLEM)[0]
 
 
+@pytest.mark.parametrize(("launcher", "said"), [
+    ("", "it said nothing (exit code 2)"), ("#!/bin/sh\nexit 0\n", "it said nothing (exit code 2)"),
+    ("#!/bin/sh\necho '{}'\n", "{}"), ("#!/bin/sh\necho broken >&2\nexit 1\n", "broken"),
+])
+def test_a_guard_that_does_not_work(installed: Wiki, launcher: str, said: str) -> None:
+    installed.vault.launcher.write_text(launcher)
+    wanted = f"the guard does not work, so a session in the wiki cannot run a command: {said}"
+    assert wanted in levels(installed, doctor.PROBLEM)
+
+
+def test_doctor_starts_the_guard_as_the_settings_do(installed: Wiki, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", "/nowhere")  # doctor can run inside a session of another folder
+    real: Any = subprocess.run
+    started = []
+
+    def start(command: list[str], **options: Any) -> object:
+        started.append((command, (options.get("env") or {}).get("CLAUDE_PROJECT_DIR")))
+        return real(command, **options)
+
+    monkeypatch.setattr(subprocess, "run", start)
+    assert "the guard refuses writes where only the tool writes" in levels(installed, doctor.OK)
+    settings = json.loads((installed.vault.root / ".claude" / "settings.json").read_text())
+    hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    assert (["/bin/sh", "-c", hook], str(installed.vault.root)) in started
+
+
+@pytest.mark.parametrize("data", ["", "{", "[]", "{}", '{"declared": "yes"}'])
+def test_a_damaged_record_of_the_baseline_is_none(installed: Wiki, data: str) -> None:
+    vault = installed.vault
+    vault.baseline.write_text(data)
+    assert any(f"{vault.baseline} is damaged" in text for text in levels(installed, doctor.PROBLEM))
+    assert f"Damaged: {vault.baseline} is damaged" in status.text(installed), "whatever the settings ask for"
+    vault.config.write_text(vault.config.read_text().replace("baseline: none ", "baseline: declared "))
+    refused = subprocess.run([vault.launcher, "op", "begin", "query"], cwd=vault.root, input="Rye?\n",
+                             capture_output=True, text=True, check=False)
+    assert (refused.returncode, "baseline.json is damaged" in refused.stderr) == (2, True)
+
+
+def test_a_line_in_the_ledger_that_is_no_result(installed: Wiki) -> None:
+    ledger = installed.vault.ops_ledger
+    ledger.write_text('{"kind": "ingest", "result": "committed"}\n[]\n')
+    wanted = f"{ledger} is damaged: line 2 is not a JSON object"
+    assert wanted in levels(installed, doctor.PROBLEM)
+    charter = installed.vault.charter
+    charter.write_text(charter.read_text().replace("## Focus question\n", "## Focus question\n\nIs rye better?\n"))
+    assert status.text(installed).count(wanted) == 1, "two parts need this file, and it is said once"
+
+
 @pytest.mark.usefixtures("claude")
 def test_other_problems_doctor_names(installed: Wiki, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     vault = installed.vault
@@ -761,7 +778,7 @@ def test_other_problems_doctor_names(installed: Wiki, tmp_path: Path, monkeypatc
     (vault.transactions / "x" / "tx.json").write_text("{}")
     problems = "\n".join(levels(installed, doctor.PROBLEM))
     shutil.rmtree(vault.transactions)
-    for part in ("use `chmod +x` on it", "holds a line that is not JSON", "a write is not finished"):
+    for part in ("use `chmod +x` on it", "is damaged: line 1 is not a JSON object", "a write is not finished"):
         assert part in problems
     ops.begin(installed, "ingest", "rye")
     record = json.loads(vault.installed.read_text())
@@ -838,9 +855,9 @@ def test_an_old_claude(installed: Wiki, claude: Callable[..., None], version: st
 @pytest.mark.usefixtures("claude")
 def test_how_a_judge_is_started(installed: Wiki, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
-    answer = child.judge(installed.vault, "Well?", {"type": "object"}, model="sonnet", seconds=30, agent="x")
+    answer = child.judge(installed.vault, child.Question("Well?", {"type": "object"}, "sonnet", "x"), seconds=30)
     assert answer.data == {"name": "Bread"}
-    call = json.loads((installed.vault.root / "fake-claude-call.json").read_text())
+    call = json.loads((installed.vault.root / "fake-claude-call-x.json").read_text())
     arguments = call["arguments"]
     assert arguments[:3] == ["-p", "--agent", "x"]
     assert (call["stdin"], call["memory"]) == ("Well?", "1")
@@ -869,14 +886,14 @@ def test_a_judge_that_hangs_is_stopped_with_everything_it_started(
 ) -> None:
     claude("hang")
     start = time.monotonic()
-    answer = child.judge(installed.vault, "Well?", {}, model="sonnet", seconds=5)
+    answer = child.judge(installed.vault, WELL, seconds=5)
     assert answer.problem == "no answer after 5 seconds"
     assert time.monotonic() - start < 30
     assert_all_gone(installed)
 
 
 def assert_all_gone(wiki: Wiki) -> None:
-    pids = (wiki.vault.root / "fake-claude-pids").read_text().split()
+    pids = [pid for path in wiki.vault.root.glob("fake-claude-pids*") for pid in path.read_text().split()]
     assert len(pids) == 3
     for pid in pids:
         with pytest.raises(ProcessLookupError):
@@ -893,23 +910,164 @@ def test_ending_doctor_ends_its_claude(
     claude(mode)
     process = subprocess.Popen([installed.vault.launcher, "doctor"], stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, start_new_session=True)
-    pids = installed.vault.root / "fake-claude-pids"
+    pids = installed.vault.root / "fake-claude-pids-citation-verifier"
     deadline = time.monotonic() + 30
     while not pids.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     os.killpg(process.pid, number)  # to all of them, as `timeout` and a terminal do
-    time.sleep(0.2)
-    process.send_signal(number)  # and once more, because it takes a while
+    while process.poll() is None:  # and again and again, because it takes a while
+        time.sleep(0.005)
+        process.send_signal(number)
     _, errors = process.communicate(timeout=30)
     assert (process.returncode, errors.strip()) == (code, "llm-wiki: stopped")
     assert_all_gone(installed)
+
+
+def test_a_signal_while_a_judge_that_took_too_long_is_stopped(installed: Wiki, claude: Callable[..., None]) -> None:
+    claude("hang")  # its commands do not end when it is asked to
+    code = ("from pathlib import Path; from llm_wiki import child, stopping; from llm_wiki.paths import Vault\n"
+            "with stopping.stoppable(): child.judge(Vault(Path.cwd()), child.Question('x', {}, 'sonnet'), seconds=2)")
+    process = subprocess.Popen([sys.executable, "-c", code], cwd=installed.vault.root, stderr=subprocess.DEVNULL,
+                               env={**os.environ, "PYTHONPATH": str(Path(child.__file__).parents[1])})
+    time.sleep(4)  # the time is over, and the judge has 10 seconds to end
+    process.send_signal(signal.SIGTERM)
+    process.wait(timeout=30)
+    assert_all_gone(installed)
+
+
+def test_what_the_settings_of_the_wiki_hold(installed: Wiki) -> None:
+    """Each of these protects something that no other test would miss."""
+    settings = json.loads(installed.vault.settings.read_text())
+    minutes = str(30 * 60 * 1000)
+    assert settings["env"] == {"BASH_DEFAULT_TIMEOUT_MS": minutes, "BASH_MAX_TIMEOUT_MS": minutes,
+                               "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
+    assert settings["autoMemoryEnabled"] is False
+    assert set(settings["permissions"]["allow"]) == {
+        "Bash(.llm-wiki/bin/llm-wiki op *)", "Bash(.llm-wiki/bin/llm-wiki status*)",
+        "Bash(.llm-wiki/bin/llm-wiki doctor*)", "Edit(/.work/ops/*/staging/**)"}
+    assert set(settings["permissions"]["ask"]) == {"Edit(/CHARTER.md)", "Edit(/guidance/**)", "Edit(/llm-wiki.yaml)"}
+    assert set(settings["permissions"]["deny"]) == {"WebFetch", "WebSearch", *(f"Edit(/{path})" for path in (
+        "raw/**", "wiki/**", ".claude/**", ".llm-wiki/**", "CLAUDE.md", ".gitignore", ".gitattributes",
+        ".work/ops/*/*.*", ".work/ops/*/figures/**", ".work/ops/*/verdicts/**", ".work/ops/*/earlier/**",
+        ".work/asks/**"))}
+    (group,) = settings["hooks"]["PreToolUse"]
+    assert set(group["matcher"].split("|")) == {"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "Monitor"}
+    (hook,) = group["hooks"]
+    assert (hook["type"], hook["timeout"], hook["onFailure"]) == ("command", 10, "block")
+    assert "/.llm-wiki/bin/llm-wiki guard" in hook["command"]
+    (group,) = settings["hooks"]["SessionStart"]
+    assert "matcher" not in group
+    assert "/.llm-wiki/bin/llm-wiki status --session)" in group["hooks"][0]["command"]
+
+
+def _first(settings: dict[str, Any]) -> dict[str, Any]:
+    group: dict[str, Any] = settings["hooks"]["PreToolUse"][0]
+    return group
+
+
+@pytest.mark.parametrize(("change", "runs"), [
+    (lambda settings: _first(settings)["hooks"].append({"type": "command", "command": "true"}), True),
+    (lambda settings: _first(settings).update(matcher="*"), True),
+    (lambda settings: _first(settings).pop("matcher"), True),
+    (lambda settings: _first(settings).update(matcher="Read|Bash,Edit, Write|MultiEdit|NotebookEdit|Monitor"), True),
+    (lambda settings: _first(settings).update(matcher="Edit$|^(Write|Bash|Monitor)$"), True),
+    (lambda settings: _first(settings).update(matcher="Edit|Write|MultiEdit|NotebookEdit"), False),
+    (lambda settings: _first(settings).update(matcher="(Bash"), False),
+    (lambda settings: _first(settings).update(matcher=["Bash"]), False),
+    (lambda settings: _first(settings)["hooks"][0].update(onFailure="allow"), False),
+    (lambda settings: _first(settings).update(hooks=[]), False),
+])
+def test_doctor_finds_the_guard_among_other_hooks(
+    installed: Wiki, change: Callable[[dict[str, Any]], object], *, runs: bool,
+) -> None:
+    settings = json.loads(installed.vault.settings.read_text())
+    change(settings)
+    installed.vault.settings.write_text(json.dumps(settings))
+    found = [text for text in levels(installed, doctor.PROBLEM) if "no longer runs `llm-wiki guard`" in text]
+    assert (not found) == runs
+
+
+def test_a_verifier_whose_file_is_damaged(installed: Wiki) -> None:
+    path = installed.vault.root / ".claude" / "agents" / "neutrality-auditor.md"
+    path.write_text(path.read_text().replace("name: neutrality-auditor", "name: neutrality: auditor: 2"))
+    assert any("cannot start these verifiers: neutrality-auditor" in text for text in levels(installed, doctor.PROBLEM))
+
+
+# Whether Claude Code loads an agent with this description. Measured with 2.1.358.
+DESCRIPTIONS = [
+    ("[Read only] checks", True), ("{strict} checks", True), ("[[coverage]] checks", True), ("[a, b] and [c]", True),
+    ("> checks the pages", True), ("| checks", True), ("%x", True), ("@page checks", True), ("*checks* it", True),
+    ("- checks it", False), ("- a: b", True), ("!checks it", True), ("!x", False), ("checks #1", True),
+    ("yes", True), ("2026-01-02", True), ("12:30", True), ('"Coverage: all" checks', True), ('"  "', True),
+    ("[a", True), ("{} x", True), ('"Coverage" checks the pages', False), ("'Coverage' checks the pages", False),
+    ("'a' & 'b'", False), ('"unclosed', False), ("'it's'", False), ("1.5", False), ("1e3", False),
+    ("0x10", False), (".inf", False),
+    ("null", False), ("~", False), ("# x", False), ("[a] # x", False), ("a:", False), ("? checks", False),
+    ("a\ndescription: 5", False), ("5\ndescription: a", True), ("\n  - a", False), ("a\n  b", True),
+]
+
+
+def _with_description(value: str, text: str) -> str:
+    return re.sub("description: .*", lambda _: f"description: {value}", text)
+
+
+@pytest.mark.parametrize(("change", "starts"), [
+    (lambda text: text.replace("description: ", "about: "), False),
+    (lambda text: re.sub("description: .*", "description:", text), False),
+    (lambda text: re.sub("description: .*", 'description: ""', text), False),
+    (lambda text: text.replace("---\n", "", 1), False),
+    (lambda text: text.replace("description: ", "description: this: "), True),
+    (lambda text: text.replace("\n", "\r\n"), True),
+    (lambda text: f"\ufeff{text}", True),
+    (lambda text: text.replace("name: ", "name:\t"), True),
+    (lambda text: re.sub("(description: .*)", r"\1\n\1", text), True),
+    (lambda text: re.sub("description: .*", "description: >\n  Checks\n  pages", text), True),
+    (lambda text: re.sub("description: .*", "description: >-", text), False),
+    (lambda text: re.sub("description: .*", "description: 5", text), False),
+    (lambda text: re.sub("description: .*", "description: true", text), False),
+    (lambda text: re.sub("description: .*", "description: [a]", text), False),
+    (lambda text: re.sub("description: .*", "description: {a: b}", text), False),
+    (lambda text: re.sub("description: .*", "description: '5'", text), True),
+    *((partial(_with_description, value), starts) for value, starts in DESCRIPTIONS),
+    (lambda text: _with_description("[a]", text).replace("model: ", "model: x: "), False),
+    (lambda text: _with_description("[a] b", text).replace("model: ", "model: x: "), True),
+    (lambda text: text.replace("model: ", 'model: "x" '), False),
+    (lambda text: re.sub("(name: .*)", r"\1: other", text, count=1), False),
+    (lambda text: re.sub("(name: .*)", r"\1\nname: other", text, count=1), False),
+    (lambda text: re.sub("(name: .*)", r"name: other\n\1", text, count=1), True),
+])
+def test_a_verifier_file_is_read_like_claude_code_reads_it(
+    installed: Wiki, change: Callable[[str], str], *, starts: bool,
+) -> None:
+    path = installed.vault.root / ".claude" / "agents" / "coverage-verifier.md"
+    path.write_bytes(change(path.read_text()).encode() + b"\xff")
+    found = [text for text in levels(installed, doctor.PROBLEM) if "cannot start these verifiers" in text]
+    assert (not found) == starts
+
+
+def test_a_second_signal_changes_nothing_any_more() -> None:
+    code = ("import os, signal, sys, time; from llm_wiki import stopping\n"
+            "try:\n    with stopping.stoppable(for_good=True): os.kill(os.getpid(), signal.SIGTERM); time.sleep(5)\n"
+            "except stopping.StoppedError: pass\n"
+            "os.kill(os.getpid(), signal.SIGTERM); os.kill(os.getpid(), signal.SIGHUP); time.sleep(0.2); sys.exit(7)")
+    done = subprocess.run([sys.executable, "-c", code], check=False,
+                          env={**os.environ, "PYTHONPATH": str(Path(child.__file__).parents[1])})
+    assert done.returncode == 7
+
+
+def test_the_time_limit_is_for_all_judges_together(installed: Wiki, claude: Callable[..., None]) -> None:
+    claude("hang politely")
+    start = time.monotonic()
+    answers = child.judge_all(installed.vault, [replace(WELL, agent="a"), replace(WELL, agent="b")], seconds=6)
+    assert [answer.problem for answer in answers] == ["no answer after 6 seconds"] * 2
+    assert time.monotonic() - start < 12
 
 
 def test_a_claude_that_cannot_start(installed: Wiki, claude: Callable[..., None], tmp_path: Path) -> None:
     claude("hang")
     (tmp_path / "bin" / "claude").write_bytes(b"\x7fELF nonsense")
     with pytest.raises(OSError, match="Exec format error"):
-        child.judge(installed.vault, "x", {}, model="sonnet", seconds=5)
+        child.judge(installed.vault, WELL, seconds=5)
 
 
 def test_a_signal_while_claude_starts(
@@ -941,14 +1099,14 @@ def test_a_system_without_ps(
     for name in ("sh", "sleep"):
         (tools / name).symlink_to(str(shutil.which(name)))
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{tools}")
-    assert child.judge(installed.vault, "Well?", {}, model="sonnet", seconds=5).problem == "no answer after 5 seconds"
+    assert child.judge(installed.vault, WELL, seconds=5).problem == "no answer after 5 seconds"
     assert_all_gone(installed)
 
 
 @pytest.mark.usefixtures("claude")
 def test_a_long_question(installed: Wiki) -> None:
     question = "Rye? " * 100_000
-    assert child.judge(installed.vault, question, {}, model="sonnet", seconds=30).data == {"name": "Bread"}
+    assert child.judge(installed.vault, child.Question(question, {}, "sonnet"), seconds=30).data == {"name": "Bread"}
     assert json.loads((installed.vault.root / "fake-claude-call.json").read_text())["stdin"] == question
 
 

@@ -13,14 +13,19 @@ The purpose and scope of this wiki, and its focus question if it has one:
 | `raw/` | Only `llm-wiki add`. A source never changes after that |
 | `wiki/`: pages, `index.md`, `log.md`, `.state/` | Only the `llm-wiki` tool. It makes the index and the log itself |
 | `CHARTER.md`, `guidance/`, `llm-wiki.yaml` | The people of this wiki. Ask before you change one |
-| `CLAUDE.md`, `.claude/`, `.llm-wiki/` | Only the tool, when it is installed or upgraded |
+| `.work/` | Drafts go into `.work/ops/<operation>/staging/`, files of an audit into `.work/audits/<audit>/`. The rest is the tool's |
+| `CLAUDE.md`, `.claude/`, `.llm-wiki/`, `.gitignore`, `.gitattributes` | Only the tool, when it is installed or upgraded |
 
 The tool is `.llm-wiki/bin/llm-wiki`:
 
 - `status`: what is in the wiki and what is open
 - `add <file or web address>`: copy a source into `raw/`. If it says that a source looks like one that is there already, show both to the person and let them decide; `--different` is their word, not yours
+- `op …`: the steps of an ingest and of filing an answer. `/wiki-ingest` and `/wiki-query` say how they go together. Only one operation runs at a time; `status` names it. `op drop --op <id> <page>` takes a draft out of the staging folder
+- `baseline declare`, `checkpoint`, `op abandon`: a person decides about these. Offer them, and never answer for the person
 - `doctor`: check that everything the wiki needs works
 - `recover`: undo a write that a crash cut off
+
+A person starts an ingest with `/wiki-ingest <source>` and a question with `/wiki-query <question>`. Drafts go into the staging folder the tool names, `.work/ops/<operation>/staging/`, and nowhere else.
 
 If a rule or the tool refuses something, tell the person. Do not look for a way around it.
 
@@ -44,8 +49,8 @@ Information goes one way, from the sources to the source layer to the derived la
 Every page has these fields:
 
 - `type`: the type in the table above
-- `created`, `updated`: a time with its offset, such as `2026-04-18T14:32:00+03:00`
-- `index_summary`: one line that says what the page is about. The index is made from it
+- `created`, `updated`: a time with its offset, such as `2026-04-18T14:32:00+03:00`. The tool sets both
+- `index_summary`: one line that says what the page is about, without `[[links]]`. The index is made from it
 - `sources`: the source layer pages this page rests on, as links: `["[[source-lee2020-sourdough]]"]`. On a source page it is `[]`
 - `tags`: lowercase words joined with hyphens, and not only digits: `[sourdough, rye-bread]`
 
@@ -53,7 +58,7 @@ Only when they apply:
 
 - `derived_citations`: the derived pages a derived page cites, as links: `["[[derived-2026-04-18-proofing-times]]"]`. They never go into `sources`, and every derived page the text links to is listed here
 - `supersedes`: on a source page, the page of the older version of the same source, as one link: `"[[source-lee2018-sourdough]]"`
-- `stale: true`: newer sources may have changed what this page says
+- `stale: true`: newer sources may have changed what this page says. The tool sets it, and also `stale_by_citation`
 - `stale_by_citation`: on a derived page, the derived pages it cites that are stale: `{path: ["[[derived-2026-04-18-proofing-times]]"]}`. Never together with `stale`
 - `suppress_…: true`: a person decided that lint should stop reporting this
 
@@ -61,7 +66,8 @@ Only when they apply:
 
 - A link is `[[file-name]]`, without folder and without `.md`. `[[file-name|other words]]` and `[[file-name#Section]]` work too.
 - Name files outside `wiki/` as plain text, not as links.
-- A line under `## Traces` is `- [[file-name]] — what the connection is`.
+- What stands under `## Question` is quoted: a `[[link]]` there is no link of the page.
+- A line under `## Traces` is `- [[file-name]] — what the connection is`. Lines that are there stay as they are; a new line below them corrects one that is no longer right.
 
 ### Derived pages
 

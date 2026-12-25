@@ -203,9 +203,39 @@ def test_a_draft_is_not_forgotten_when_its_page_is_deleted(wiki: Wiki) -> None:
     ops.stage(wiki, operation.id, SOURCE).copy.write_text(page(SOURCE, index_summary="New words"))
     staged.copy.unlink()
     wiki.vault.page(YEAST).unlink()
-    with pytest.raises(RefusedError, match="the live page was deleted; delete") as refusal:
+    with pytest.raises(RefusedError, match="was deleted; use `op drop` if they are not needed") as refusal:
         ops.check(wiki, operation.id)
     assert str(staged.earlier[0]) in str(refusal.value)
+    place = ops.drop(wiki, operation.id, YEAST)
+    assert (place and place.read_text(), staged.earlier[0].exists()) == ("mine", False)
+    assert ops.check(wiki, operation.id) == [SOURCE]
+
+
+def test_dropping_drafts(wiki: Wiki) -> None:
+    operation = ops.begin(wiki, "ingest", SOURCE)
+    staging = wiki.vault.staging(operation.id)
+    copy = ops.stage(wiki, operation.id, YEAST).copy
+    assert ops.drop(wiki, operation.id, f"{YEAST}.md") is None, "nobody wrote in this one"
+    assert not copy.exists()
+    assert YEAST not in state.load_operation(wiki.vault, operation.id).base
+    for text in ("first", "second"):
+        write_draft(wiki, operation, PROOFING, text)
+        place = ops.drop(wiki, operation.id, PROOFING)
+        assert (place and place.read_text()) == text
+    assert len(list((staging.parent / "earlier" / PROOFING).iterdir())) == 2
+    (staging / "sub").mkdir()
+    (staging / "sub" / "notes.txt").write_text("odd")
+    (staging / "link.md").symlink_to(wiki.vault.page(SOURCE))
+    ops.drop(wiki, operation.id, "sub/notes.txt")
+    ops.drop(wiki, operation.id, "link")
+    assert wiki.vault.page(SOURCE).is_file()
+    assert state.staged_files(wiki.vault, operation.id) == {}
+    for name in (PROOFING, "../op.json", "sub"):
+        with pytest.raises(RefusedError, match="there is no draft of"):
+            ops.drop(wiki, operation.id, name)
+    # What was dropped is not asked about again, and does not stop another copy.
+    ops.stage(wiki, operation.id, SOURCE).copy.write_text(page(SOURCE, index_summary="New words"))
+    assert ops.check(wiki, operation.id) == [SOURCE]
 
 
 def test_drafts_that_were_moved_aside_never_replace_each_other(wiki: Wiki) -> None:
@@ -223,6 +253,50 @@ def test_drafts_that_were_moved_aside_never_replace_each_other(wiki: Wiki) -> No
     assert [draft.read_text() for draft in staged.earlier] == [f"draft {number}" for number in range(2, 11)]
 
 
+def test_staging_a_page_by_the_name_of_its_file(wiki: Wiki) -> None:
+    operation = ops.begin(wiki, "ingest", SOURCE)
+    assert ops.stage(wiki, operation.id, f"{YEAST}.md").copy == wiki.vault.staging(operation.id) / f"{YEAST}.md"
+    assert set(state.load_operation(wiki.vault, operation.id).base) == {YEAST}
+    with pytest.raises(RefusedError, match=f"^{YEAST} is already staged"):
+        ops.stage(wiki, operation.id, YEAST)
+    with pytest.raises(RefusedError, match="there is no page 'entity-x'"):
+        ops.stage(wiki, operation.id, "entity-x.md")
+
+
+def test_staging_and_dropping_a_page_by_its_path(wiki: Wiki, monkeypatch: pytest.MonkeyPatch) -> None:
+    operation = ops.begin(wiki, "ingest", SOURCE)
+    live, copy = wiki.vault.page(YEAST), wiki.vault.staging(operation.id) / f"{YEAST}.md"
+    monkeypatch.chdir(wiki.vault.derived)
+    for path in (f"wiki/{YEAST}.md", f"./wiki/{YEAST}", str(live), f"../{YEAST}.md"):
+        assert ops.stage(wiki, operation.id, path).copy == copy
+        ops.drop(wiki, operation.id, path)
+        assert not copy.exists()
+    ops.stage(wiki, operation.id, YEAST)
+    ops.drop(wiki, operation.id, str(copy.relative_to(wiki.vault.root)))
+    assert not copy.exists()
+    assert YEAST not in state.load_operation(wiki.vault, operation.id).base
+    (wiki.vault.raw).mkdir(exist_ok=True)
+    (wiki.vault.raw / f"{YEAST}.md").write_text("a source")
+    for path in (f"raw/{YEAST}.md", f"{wiki.vault.root.parent}/wiki/{YEAST}.md"):
+        with pytest.raises(RefusedError, match="there is no page"):
+            ops.stage(wiki, operation.id, path)
+
+
+def test_a_copy_of_a_page_that_became_a_link(wiki: Wiki, tmp_path: Path) -> None:
+    operation = ops.begin(wiki, "ingest", SOURCE)
+    ops.stage(wiki, operation.id, YEAST).copy.write_text(page(YEAST, body="mine"))
+    write_draft(wiki, operation, SOURCE, page(SOURCE))
+    for slug in (YEAST, SOURCE):
+        wiki.vault.page(slug).rename(tmp_path / f"{slug}.md")
+        wiki.vault.page(slug).symlink_to(tmp_path / f"{slug}.md")
+    with pytest.raises(RefusedError) as caught:
+        ops.check(wiki, operation.id)
+    told = {line.strip(" -").split(":")[0]: line for line in str(caught.value).splitlines()}
+    for slug in (YEAST, SOURCE):
+        assert "until then take the draft out with `op drop`" in told[slug]
+        assert ("another name" in told[slug]) == (slug == SOURCE)
+
+
 def test_a_copy_nobody_wrote_in_is_no_draft(wiki: Wiki) -> None:
     operation = ops.begin(wiki, "ingest", SOURCE)
     ops.stage(wiki, operation.id, YEAST)
@@ -238,8 +312,36 @@ def test_a_page_deleted_after_it_was_staged_gives_the_same_advice_twice(wiki: Wi
     ops.stage(wiki, operation.id, YEAST)
     wiki.vault.page(YEAST).unlink()
     for command in (lambda: ops.stage(wiki, operation.id, YEAST), lambda: ops.check(wiki, operation.id)):
-        with pytest.raises(RefusedError, match="deleted since it was staged; ask"):
+        with pytest.raises(RefusedError, match=r"deleted since it was staged\. To go on .*`op drop`"):
             command()
+
+
+@pytest.mark.parametrize("change", ["deleted", "changed"])
+def test_the_last_copy_of_a_page_is_kept(wiki: Wiki, change: str) -> None:
+    operation = ops.begin(wiki, "ingest", SOURCE)
+    live = wiki.vault.page(YEAST)
+    before = live.read_text()
+    ops.stage(wiki, operation.id, YEAST)
+    if change == "deleted":
+        live.unlink()
+    else:
+        live.write_text("nothing")
+    place = ops.drop(wiki, operation.id, YEAST)
+    assert place == wiki.vault.staging(operation.id).parent / "earlier" / YEAST / "dropped-1.md"
+    assert place.read_text() == before
+
+
+def test_staging_that_is_a_link(wiki: Wiki) -> None:
+    """Behind it are live pages, and no command may take one away or put one there."""
+    operation = ops.begin(wiki, "ingest", SOURCE)
+    staging = wiki.vault.staging(operation.id)
+    staging.rmdir()
+    staging.symlink_to(wiki.vault.wiki)
+    for command in (lambda: ops.drop(wiki, operation.id, YEAST), lambda: ops.stage(wiki, operation.id, YEAST),
+                    lambda: ops.check(wiki, operation.id)):
+        with pytest.raises(WikiError, match="is missing: there is a link in its place"):
+            command()
+    assert wiki.vault.page(YEAST).read_text() == page(YEAST)
 
 
 def test_a_draft_with_a_very_long_name_can_be_moved_aside(wiki: Wiki) -> None:

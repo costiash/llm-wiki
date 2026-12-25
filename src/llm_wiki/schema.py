@@ -18,7 +18,9 @@ SOURCE = "source"
 DERIVED = "derived"
 REQUIRED_FIELDS = ("type", "created", "updated", "index_summary", "sources", "tags")
 MARKS = frozenset({"stale", "suppress_stub_deletion", "suppress_merge"})
+STALE_BY_CITATION = "stale_by_citation"
 TRACES = "Traces"
+QUESTION = "Question"
 SAFE_SLUG = re.compile(r"[a-z0-9-]+")
 _DATED = r"-(\d{4}-\d{2}-\d{2})-[a-z0-9][a-z0-9-]*"
 
@@ -43,6 +45,10 @@ class Kind:
     marks: frozenset[str]
     # Other optional fields.
     optional: frozenset[str] = field(default_factory=frozenset)
+
+    @cached_property
+    def fields(self) -> frozenset[str]:
+        return frozenset(REQUIRED_FIELDS) | self.marks | self.optional
 
     @property
     def in_source_layer(self) -> bool:
@@ -98,8 +104,8 @@ def build(config: Config) -> Schema:
         heading="Derived",
         slug=re.compile(re.escape(DERIVED_PREFIX.rstrip("-")) + _DATED),
         slug_form="derived-<YYYY-MM-DD>-<name>",
-        sections=("Question", "Factual grounding", "Synthesis", "Caveats"),
+        sections=(QUESTION, "Factual grounding", "Synthesis", "Caveats"),
         marks=MARKS | {"suppress_stale_by_citation"},
-        optional=frozenset({"derived_citations", "stale_by_citation"}),
+        optional=frozenset({"derived_citations", STALE_BY_CITATION}),
     )
     return Schema((source, *aggregates, derived))

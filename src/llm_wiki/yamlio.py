@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, ClassVar
 
 from llm_wiki._vendor import yaml
@@ -35,10 +36,37 @@ class _PlainLoader(_Loader):
     yaml_implicit_resolvers: ClassVar[dict[str, Any]] = {}
 
 
+class _TextLoader(_Loader):
+    """Reads YAML 1.2 as Claude Code does. There `yes` and 12:30 are text, and of two equal keys the last counts.
+
+    A number, `true` or `null` comes out as None.
+    """
+
+    yaml_implicit_resolvers: ClassVar[dict[Any, Any]] = {None: [("tag:yaml.org,2002:null", re.compile(
+        r"(?:~|null|Null|NULL|true|True|TRUE|false|False|FALSE|[-+]?(?:\d+|\d+\.\d*|\.\d+)(?:[eE][-+]?\d+)?|0o[0-7]+"
+        r"|0x[0-9a-fA-F]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))?\Z"))]}
+
+    def construct_mapping(self, node: Any, deep: bool = False) -> Any:  # noqa: FBT001, FBT002 - PyYAML's signature
+        node.value = list({(key.tag, str(key.value)): (key, value) for key, value in node.value}.values())
+        return super().construct_mapping(node, deep=deep)
+
+
+_TextLoader.add_constructor(None, _TextLoader.construct_scalar)  # `!checks it` is the text `it`
+
+
 def load(text: str, *, plain: bool = False) -> object:
     """Return the data. With `plain`, every single value is a string."""
+    return _load(text, _PlainLoader if plain else _Loader)
+
+
+def load_text(text: str) -> object:
+    """Return the data as Claude Code reads it, with None for every value that is neither text nor a collection."""
+    return _load(text, _TextLoader)
+
+
+def _load(text: str, loader: type[_Loader]) -> object:
     try:
-        data: object = yaml.load(text, Loader=_PlainLoader if plain else _Loader)  # both are SafeLoaders
+        data: object = yaml.load(text, Loader=loader)  # all of them are SafeLoaders
     except yaml.MarkedYAMLError as error:
         line = f"line {error.problem_mark.line + 1}: " if error.problem_mark else ""
         raise ValueError(f"{line}{error.problem or error.context}") from error

@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -56,47 +56,79 @@ def version() -> tuple[int, ...]:
     return tuple(map(int, match.groups()))
 
 
-def judge(  # noqa: PLR0913 - each one is a separate fact about the call
-    vault: Vault, prompt: str, schema: Mapping[str, object], *, model: str, seconds: float, agent: str | None = None,
-) -> Answer:
+@dataclass(frozen=True)
+class Question:
+    prompt: str
+    schema: Mapping[str, object]
+    model: str
+    agent: str | None = None
+
+
+def judge(vault: Vault, question: Question, *, seconds: float) -> Answer:
     """Ask a judge and wait for the answer."""
+    return judge_all(vault, [question], seconds=seconds)[0]
+
+
+def judge_all(vault: Vault, questions: Sequence[Question], *, seconds: float) -> list[Answer]:
+    """Ask several judges at the same time, and wait for all of them."""
     root = vault.root.resolve()
-    command = [
-        program(), "-p",
-        *(["--agent", agent] if agent else []),
-        "--tools", ",".join(JUDGE_TOOLS),
-        "--strict-mcp-config", "--disallowedTools", "mcp__*",
-        "--permission-mode", "dontAsk",
-        "--setting-sources", "project",
-        "--model", model, "--effort", "medium",
-        "--output-format", "stream-json", "--verbose",
-        "--json-schema", json.dumps(schema),
-        "--settings", json.dumps(_settings(root)),
-    ]
-    # The wiki shares a memory folder with the project around it, and no setting keeps the project's notes out.
-    environment = {**os.environ, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
-    # Into files, not pipes: a leftover process that holds a pipe open would keep us waiting.
-    with tempfile.TemporaryFile() as question, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        question.write(prompt.encode("utf-8", "replace"))  # as an argument it could not be longer than 128 KB
-        question.seek(0)
-        process = None
+    sessions: list[_Session] = []
+    try:
+        for question in questions:
+            with stopping.held():  # or a signal could come when a session runs and nobody knows it yet
+                sessions.append(_Session(root, question))
+        deadline = time.monotonic() + seconds
+        return [session.answer(deadline, seconds) for session in sessions]
+    finally:
+        with stopping.held():  # all of them, also when a signal comes while the first one ends
+            for session in sessions:
+                session.close()
+
+
+class _Session:
+    """One running judge. Its output goes into files: a leftover process holding a pipe would keep us waiting."""
+
+    def __init__(self, root: Path, question: Question) -> None:
+        command = [
+            program(), "-p",
+            *(["--agent", question.agent] if question.agent else []),
+            "--tools", ",".join(JUDGE_TOOLS),
+            "--strict-mcp-config", "--disallowedTools", "mcp__*",
+            "--permission-mode", "dontAsk",
+            "--setting-sources", "project",
+            "--model", question.model, "--effort", "medium",
+            "--output-format", "stream-json", "--verbose",
+            "--json-schema", json.dumps(question.schema),
+            "--settings", json.dumps(_settings(root)),
+        ]
+        # The wiki shares a memory folder with the project around it, and no setting keeps the project's notes out.
+        environment = {**os.environ, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+        self._files = [tempfile.TemporaryFile() for _ in range(3)]  # noqa: SIM115 - closed in close()
+        prompt, out, err = self._files
+        prompt.write(question.prompt.encode("utf-8", "replace"))  # as an argument it could not be longer than 128 KB
+        prompt.seek(0)
+        # In a session of its own: a Ctrl-C or a `timeout` reaches only us, and then close() ends it in good order.
+        self._process = subprocess.Popen(command, cwd=root, env=environment, stdin=prompt, stdout=out, stderr=err,
+                                         start_new_session=True)
+
+    def answer(self, deadline: float, seconds: float) -> Answer:
         try:
-            with stopping.held():  # or a signal could come when the session runs and nobody knows it yet
-                # In a session of its own: a Ctrl-C or a `timeout` reaches only us, and then stop() ends it in order.
-                process = subprocess.Popen(command, cwd=root, env=environment, stdin=question, stdout=out, stderr=err,
-                                           start_new_session=True)
-            process.wait(timeout=seconds)
-        except BaseException as error:
-            if process:
-                stop(process)
-            if isinstance(error, subprocess.TimeoutExpired):
-                return Answer(None, f"no answer after {seconds:g} seconds")
-            raise
+            self._process.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            with stopping.held():
+                stop(self._process)
+            return Answer(None, f"no answer after {seconds:g} seconds")
         texts = []
-        for file in (out, err):
+        for file in self._files[1:]:
             file.seek(0)
             texts.append(file.read().decode("utf-8", "replace"))
-    return _read(texts[0], texts[1], process.returncode)
+        return _read(texts[0], texts[1], self._process.returncode)
+
+    def close(self) -> None:
+        if self._process.poll() is None:
+            stop(self._process)
+        for file in self._files:
+            file.close()
 
 
 def _settings(root: Path) -> dict[str, object]:

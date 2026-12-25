@@ -8,10 +8,11 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from llm_wiki import clock
-from llm_wiki.pages import Page, link_target
+from llm_wiki.pages import Page, is_same, link_target, same_letters
 from llm_wiki.paths import DERIVED_PREFIX, SYSTEM_PAGES
 from llm_wiki.schema import DERIVED, REQUIRED_FIELDS, SOURCE, TRACES, Kind, Schema, is_tag
 
+OPEN_CODE_BLOCK = "a code block (```) is never closed, so the rest of the page counts as code"
 _TRACE = re.compile(r"- \[\[[^\[\]]+\]\] — \S.*")
 
 
@@ -45,12 +46,13 @@ class Known:
 class _Checker:
     """Collects everything wrong with one readable page of a known kind."""
 
-    def __init__(self, page: Page, kind: Kind, known: Known, timezone: str) -> None:
+    def __init__(self, page: Page, kind: Kind, known: Known, timezone: str, live: Mapping[str, object]) -> None:
         self.page = page
         self.front = page.front
         self.kind = kind
         self.known = known
         self.timezone = timezone
+        self.live = live
         self.problems: list[Problem] = []
 
     def run(self) -> list[Problem]:
@@ -80,11 +82,13 @@ class _Checker:
         missing = [name for name in REQUIRED_FIELDS if name not in self.front]
         if missing:
             self.say(f"missing fields: {', '.join(missing)}")
-        unknown = sorted(set(self.front) - {*REQUIRED_FIELDS, *self.kind.marks, *self.kind.optional})
+        # What a person gave the live page stays: `aliases` for Obsidian, or a mark that says false.
+        there = {same_letters(name) for name in self.live}
+        unknown = sorted(name for name in set(self.front) - self.kind.fields if same_letters(name) not in there)
         if unknown:
-            self.say(f"fields that a {self.kind.type} page does not have: {', '.join(unknown)}")
+            self.say(f"fields that pages of type {self.kind.type} do not have: {', '.join(unknown)}")
         for name in sorted(self.kind.marks & set(self.front)):
-            if self.front[name] is not True:
+            if self.front[name] is not True and not (name in self.live and is_same(self.live[name], self.front[name])):
                 self.say(f"'{name}' can only be true; leave it out otherwise")
 
     def times(self) -> None:
@@ -157,7 +161,7 @@ class _Checker:
 
     def section_names(self) -> None:
         if self.page.open_code_block:
-            self.say("a code block (```) is never closed, so the rest of the page counts as code")
+            self.say(OPEN_CODE_BLOCK)
         titles = [section.title for section in self.page.sections]
         for problem, wrong in (("missing sections", 0), ("sections that are there twice", 2)):
             found = [f"## {title}" for title in self.kind.sections if min(titles.count(title), 2) == wrong]
@@ -171,8 +175,8 @@ class _Checker:
         for target in dict.fromkeys(self.page.links):
             if target in self.known.derived:
                 if self.kind.in_source_layer:
-                    self.say(f"links to the derived page [[{target}]]; a {self.kind.type} page may link to the "
-                             "source layer only")
+                    self.say(f"links to the derived page [[{target}]]; pages of type {self.kind.type} may link "
+                             "to the source layer only")
                 elif target not in {self.page.slug, *self.cited()}:
                     self.say(f"links to the derived page [[{target}]], which 'derived_citations' does not name")
             elif target not in self.known.source_layer and target not in SYSTEM_PAGES:
@@ -185,8 +189,13 @@ class _Checker:
     def traces(self) -> None:
         lines = [line for section in self.page.sections if section.title == TRACES for line in section.text.split("\n")]
         for line in lines if TRACES in self.kind.sections else ():
-            if line.strip() and not _TRACE.fullmatch(line.rstrip()):
+            if not is_trace(line):
                 self.say(f"a line under ## {TRACES} is not '- [[slug]] — text': {_short(line.strip())}")
+
+
+def is_trace(text: str) -> bool:
+    """Return whether every line has the form of a line for traces. Empty lines do not count."""
+    return all(_TRACE.fullmatch(line.rstrip()) for line in text.split("\n") if line.strip())
 
 
 def _short(value: object) -> str:
@@ -204,21 +213,29 @@ def _only_link(entry: object) -> str | None:
     return link_target(entry.strip()[2:-2]) or None
 
 
-def check(page: Page, schema: Schema, known: Known, timezone: str) -> list[Problem]:
-    """Return everything wrong with one page."""
+def check(
+    page: Page, schema: Schema, known: Known, timezone: str, live: Mapping[str, object] | None = None,
+) -> list[Problem]:
+    """Return everything wrong with one page. `live` is the frontmatter of the page it replaces."""
     if page.error:
         return [Problem(page.slug, page.error)]
     page_type = page.front.get("type")
     kind = schema.by_type.get(page_type) if isinstance(page_type, str) else None
     if kind is None:
         return [Problem(page.slug, f"'type' is {_short(page_type)}; it must be one of: {', '.join(schema.by_type)}")]
-    return _Checker(page, kind, known, timezone).run()
+    return _Checker(page, kind, known, timezone, live or {}).run()
 
 
 def check_set(
     staged: Mapping[str, Page | None], live: Iterable[str], schema: Schema, timezone: str,
+    fields: Mapping[str, Mapping[str, object]] | None = None,
 ) -> list[Problem]:
-    """Check staged pages against the wiki as it will be. None marks a page that will be deleted."""
+    """Check staged pages against the wiki as it will be. None marks a page that will be deleted.
+
+    `fields` holds the frontmatter of live pages that somebody writes anew.
+    """
+    before = fields or {}
     written = {slug: page for slug, page in staged.items() if page is not None}
     known = Known.of((set(live) - set(staged)) | set(written))
-    return [problem for page in written.values() for problem in check(page, schema, known, timezone)]
+    return [problem for slug, page in written.items()
+            for problem in check(page, schema, known, timezone, before.get(slug))]

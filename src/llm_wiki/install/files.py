@@ -49,6 +49,7 @@ def render(settings: str, folder: str, today: str, *, with_project: bool) -> Ins
     options = config.parse(settings)
     command = shlex.quote(f"{folder}/{LAUNCHER}")
     slots = {"name": options.name, "folder": folder, "command": command, "today": today, "kinds": _kinds(options),
+             "author": options.models.author, "verifier": options.models.verifier,
              "types": ", ".join(f"`{kind.name}`" for kind in options.types)}
     vault = {CONFIG_NAME: settings.encode()}
     for path, text in _templates("vault").items():
@@ -77,6 +78,7 @@ def render(settings: str, folder: str, today: str, *, with_project: bool) -> Ins
         # What must stay in the settings files, so that doctor sees when a rule is gone.
         "deny": {side: json.loads(contents[SETTINGS])["permissions"]["deny"]
                  for side, contents in (("vault", vault), ("project", project)) if contents},
+        "guard": json.loads(vault[SETTINGS])["hooks"]["PreToolUse"],
         "guidance": {path: {"sha256": sha256(data), "bytes": len(data), "lines": data.count(b"\n")}
                      for path, data in vault.items() if path.startswith("guidance/")},
     })

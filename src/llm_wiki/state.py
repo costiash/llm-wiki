@@ -128,6 +128,15 @@ def parse_object(path: Path, data: bytes | None) -> dict[str, Any]:
 # The ledger of pages: slug -> sha256 of the page as the tool last wrote it.
 
 
+def read_log(vault: Vault) -> tuple[bytes | None, str]:
+    """Return the log as bytes and as text."""
+    data = read_bytes(vault.log)
+    try:
+        return data, (data or b"").decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise WikiError(f"{vault.log} is damaged: not UTF-8 text") from error
+
+
 def load_pages_ledger(vault: Vault) -> dict[str, str]:
     return parse_pages_ledger(vault, read_bytes(vault.pages_ledger))
 
@@ -145,6 +154,20 @@ def with_result(ops_ledger: bytes | None, result: Mapping[str, object]) -> bytes
     if existing and not existing.endswith(b"\n"):
         existing += b"\n"
     return existing + (json.dumps(result, ensure_ascii=False) + "\n").encode()
+
+
+def read_results(vault: Vault) -> list[dict[str, Any]]:
+    """Return the lines of ops.jsonl."""
+    found = []
+    for number, line in enumerate((read_bytes(vault.ops_ledger) or b"").splitlines(), 1):
+        try:
+            result = json.loads(line)
+        except (ValueError, RecursionError):
+            result = None
+        if not isinstance(result, dict):
+            raise WikiError(f"{vault.ops_ledger} is damaged: line {number} is not a JSON object")
+        found.append(result)
+    return found
 
 
 # The operation lock: at most one ingest, filing or lint pass at a time.
@@ -185,13 +208,26 @@ class Operation:
     # Passed checks: name -> digest of the staged bytes it passed on.
     passed: dict[str, str] = field(default_factory=dict)
     failed_rounds: int = 0
+    # An ingest: the id of the source, the page of the version it replaces, and the page of a newer version.
+    source: str | None = None
+    supersedes: str | None = None
+    newer: str | None = None
+    # An answer: the question, word for word.
+    question: str | None = None
+    # Files in staging that the tool wrote itself: name -> sha256.
+    made: dict[str, str] = field(default_factory=dict)
+    # The hashes such files had before, while they are being replaced. A crash can leave either in staging.
+    earlier: dict[str, str] = field(default_factory=dict)
+    # "<verifier> <digest of the staged bytes>" -> what it said about exactly these.
+    verdicts: dict[str, str] = field(default_factory=dict)
 
     def is_sound(self) -> bool:
         """Whether a record read from disk has the right types."""
-        hashes = [self.base, self.passed]
+        texts = [self.base, self.passed, self.made, self.earlier, self.verdicts]
         return type(self.failed_rounds) is int and all(
-            isinstance(part, dict) and all(isinstance(value, str) for value in part.values()) for part in hashes
-        )
+            isinstance(part, dict) and all(isinstance(value, str) for value in part.values()) for part in texts
+        ) and all(isinstance(value, (str, type(None))) for value in (
+            self.source, self.supersedes, self.newer, self.question))
 
     @property
     def holder(self) -> Holder:
@@ -223,12 +259,18 @@ def load_operation(vault: Vault, op_id: str) -> Operation:
     return operation
 
 
+def staging_folder(vault: Vault, op_id: str) -> Path:
+    """Return the staging folder, if it is one. Behind a link there could be live pages."""
+    staging = vault.staging(op_id)
+    if staging.is_symlink() or not staging.is_dir():
+        raise WikiError(f"{staging} is missing" + (": there is a link in its place" if staging.is_symlink() else ""))
+    return staging
+
+
 def staged_files(vault: Vault, op_id: str) -> dict[str, bytes]:
     """Read everything in staging once. Checks and commit use these bytes, never a second look at the disk."""
-    staging = vault.staging(op_id)
+    staging = staging_folder(vault, op_id)
     found = {}
-    if staging.is_symlink() or not staging.is_dir():
-        raise WikiError(f"{staging} is missing")
     for path in sorted(staging.rglob("*")):
         name = path.relative_to(staging).as_posix()
         if path.is_symlink() or not (path.is_file() or path.is_dir()):
@@ -236,6 +278,13 @@ def staged_files(vault: Vault, op_id: str) -> dict[str, bytes]:
         if path.is_file():
             found[name] = path.read_bytes()
     return found
+
+
+def staged_marks(vault: Vault, op_id: str) -> dict[str, tuple[int, int]]:
+    """Return something for each staged file that changes with every write, also one that is taken back."""
+    staging = vault.staging(op_id)
+    return {path.relative_to(staging).as_posix(): (found.st_ino, found.st_ctime_ns)
+            for path in staging.rglob("*") if (found := path.lstat())}
 
 
 def digest(files: Mapping[str, bytes]) -> str:

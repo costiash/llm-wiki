@@ -261,7 +261,7 @@ def test_sections_ignore_code_and_other_heading_levels() -> None:
     ("", "no frontmatter"),
     ("# Title", "no frontmatter"),
     ("---\ntype: x\n", "no frontmatter"),
-    ("---\r\ntype: x\r\n---\r\n", "no frontmatter"),
+    ("---\r\ntype: x\r\n---\r\n", "lines end as on Windows"),
     ("---\ntype: [\n---\n", "not valid YAML"),
     ("---\ntype: a\ntype: b\n---\n", "there twice"),
     ("---\n- a\n---\n", "field: value"),
@@ -290,10 +290,10 @@ def test_a_correct_page_passes(slug: str) -> None:
     (YEAST, {"type": "concept"}, "of type concept must be named"),
     ("entity-2026-02-30-yeast", {}, "of type entity must be named"),
     ("source-lee2020", {}, "of type source must be named"),
-    (YEAST, {"extra": "colour: red\n"}, "does not have: colour"),
-    (YEAST, {"extra": "derived_citations: []\n"}, "does not have: derived_citations"),
-    (YEAST, {"extra": f'supersedes: "[[{SOURCE}]]"\n'}, "does not have: supersedes"),
-    (SOURCE, {"extra": "suppress_in_prose_promotion: true\n"}, "does not have: suppress_in_prose_promotion"),
+    (YEAST, {"extra": "colour: red\n"}, "do not have: colour"),
+    (YEAST, {"extra": "derived_citations: []\n"}, "do not have: derived_citations"),
+    (YEAST, {"extra": f'supersedes: "[[{SOURCE}]]"\n'}, "do not have: supersedes"),
+    (SOURCE, {"extra": "suppress_in_prose_promotion: true\n"}, "do not have: suppress_in_prose_promotion"),
     (YEAST, {"extra": "stale: false\n"}, "'stale' can only be true"),
     (YEAST, {"created": "soon"}, "'created' is not a timestamp"),
     (YEAST, {"updated": "2026-01-02T00:59:00Z"}, "'updated' is earlier"),
@@ -417,3 +417,91 @@ def test_only_pages_in_the_right_folder_count(wiki: Wiki) -> None:
         path.write_text("x")
     assert set(pages.files(vault)) == LIVE
     assert pages.misplaced(vault) == sorted(wrong)
+
+
+@pytest.mark.parametrize(("front", "wanted"), [
+    ("a: 1\nstale: false\nb: 2\n", "a: 1\nstale: true\nb: 2\n"),
+    ("a: 1\n", "a: 1\nstale: true\n"),
+    ("stale:\n  - x\n  - y\nb: 2\n", "stale: true\nb: 2\n"),
+    ("stale:\n- x\n- y\nb: 2\n", "stale: true\nb: 2\n"),
+    ("a: |\n  stale: x\nnot_stale: 1\n", "a: |\n  stale: x\nnot_stale: 1\nstale: true\n"),
+    ("stale: false  # by hand\n  # KEEP: checked\nb: 2\n", "stale: true  # by hand\n  # KEEP: checked\nb: 2\n"),
+    ("stale: 'a # b' # c\nb: 2\n", "stale: true # c\nb: 2\n"),
+    ("stale:\n  - x\n  # c\n  - y\nb: 2\n", "stale: true\nb: 2\n"),
+])
+def test_setting_one_field(front: str, wanted: str) -> None:
+    assert pages.with_field(f"---\n{front}---\nstale: x\n", "stale", "true") == f"---\n{wanted}---\nstale: x\n"
+    assert pages.raw_field(f"---\n{wanted}---\n", "stale") == "true"
+
+
+def test_reading_and_dropping_a_field() -> None:
+    text = '---\na: 2026-01-02  # by hand\nb: "x # y"\nc:\n- 1\n---\n'
+    assert [pages.raw_field(text, name) for name in "abcd"] == ["2026-01-02", '"x # y"', None, None]
+    assert pages.without_field(text, "c") == text.replace("c:\n- 1\n", "")
+    assert pages.without_field(text, "d") == text
+
+
+def test_a_field_of_a_page_without_frontmatter() -> None:
+    assert pages.without_field("stale: x\n", "stale") == "stale: x\n"
+    assert pages.with_field("stale: x\n", "stale", "true") == "stale: x\n"
+    assert pages.raw_field("stale: x\n", "stale") is None
+
+
+@pytest.mark.parametrize(("body", "wanted"), [
+    ("## A\n\n## Traces\n", "## A\n\n## Traces\n\n- new\n"),
+    ("## Traces\n- old", "## Traces\n- old\n- new\n"),
+    ("## Traces\n\n- old\n\n\n", "## Traces\n\n- old\n- new\n"),
+    ("## Traces\n- old\n\n## B\nb\n", "## Traces\n- old\n- new\n\n## B\nb\n"),
+    ("```\n## Traces\n```\n## Traces\n- old\n", "```\n## Traces\n```\n## Traces\n- old\n- new\n"),
+    ("## A\n- old\n", None), ("## A\n```\n## Traces\n- old\n", None), ("## Traces\n- old\n```\nx\n", None),
+])
+def test_adding_a_trace(body: str, wanted: str | None) -> None:
+    text = pages.with_trace(f"---\na: 1\n---\n{body}", "- new")
+    assert text == (None if wanted is None else f"---\na: 1\n---\n{wanted}")
+
+
+def test_taking_traces_away() -> None:
+    text = "---\na: 1\n---\n## A\n- [[x]] — a\n## Traces\n\n- [[x]] — b\n- [[y]] — c\n\n## B\n- [[x]] — d\n"
+    assert pages.without_traces(text, {"- [[x]] — b"}) == text.replace("- [[x]] — b\n", "")
+    assert pages.without_traces(text, {"- [[x]] — a"}) == text
+    wrapped = text.replace("— b\n", "— b:\n  more\n\n  - Anna: no\n")
+    entries = pages.traces(wrapped)
+    assert [(entry.text, entry.targets) for entry in entries] == [
+        ("- [[x]] — b:\n  more\n  - Anna: no", ["x"]), ("- [[y]] — c", ["y"])]
+    assert pages.without_traces(wrapped, {entries[0].text}) == text.replace("- [[x]] — b\n", "\n")
+
+
+def test_fields_and_marks_that_the_live_page_has() -> None:
+    live = {"aliases": ["levain"], "stale": False, "suppress_merge": True}
+
+    def found(extra: str) -> str:
+        parsed = pages.parse(YEAST, page(YEAST, extra=extra))
+        return "\n".join(map(str, validate.check_set({YEAST: parsed}, LIVE, SCHEMA, TOKYO, {YEAST: live})))
+
+    assert not found("aliases: [levain]\nstale: false\nsuppress_merge: true\n")
+    assert "do not have: colour" in found("aliases: [levain]\ncolour: red\n")
+    assert "'suppress_merge' can only be true" in found("suppress_merge: false\n")
+    assert "do not have: aliases" in problems(YEAST, page(YEAST, extra="aliases: [levain]\n"))
+
+
+def test_a_field_of_a_person_stays_as_it_is_written() -> None:
+    own = ("aliases: # Obsidian\n  - wild yeast\n  # and\n  - 'levain: x'\n"
+           "cssclasses: [ a,  b ]\nnote: >-\n  two\n\n  lines\n")
+    text = page(YEAST, extra=own)
+    for name, value in (("updated", "2026-02-02T10:00:00+09:00"), ("stale", "true"), ("created", "x")):
+        text = pages.with_field(text, name, value)
+    assert own in pages.without_field(text, "stale")
+
+
+@pytest.mark.parametrize(("question", "line"), [
+    ("Does [[levain]] rest?", "Does [[levain]] rest?"), ("## Rye", "\\## Rye"), ("``` rye", "\\``` rye"),
+    ("~~~ rye", "\\~~~ rye"), ("- ``` rye", "- \\``` rye"), ("# Rye", "# Rye"), ("Rye ## x ``` y", "Rye ## x ``` y"),
+])
+def test_a_question_is_quoted(question: str, line: str) -> None:
+    assert pages.on_one_line(question) == line
+    text = page(DERIVED, body=f"[[{SOURCE}]]").replace("## Question\n", f"## Question\n\n{line} [[x]] ![[loaf]] [[\n")
+    parsed = pages.parse(DERIVED, text)
+    assert parsed.links == [SOURCE]
+    assert [section.title for section in parsed.sections] == ["Question", "Factual grounding", "Synthesis", "Caveats"]
+    assert problems(DERIVED, text) == ""
+    assert pages.parse(YEAST, page(YEAST, body="## Question\n[[x]]")).links == ["x"], "only an answer quotes one"

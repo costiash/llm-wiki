@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Callable
 from pathlib import Path
 
-from llm_wiki import pages, sources, state, tx
+from llm_wiki import pages, signoff, sources, state, tx
 from llm_wiki.errors import WikiError
 from llm_wiki.log import one_line
 from llm_wiki.paths import Vault
@@ -22,8 +21,10 @@ NEW = "Files in raw/ that were never added"
 def text(wiki: Wiki) -> str:
     """Return a few lines for a person, and for Claude at the start of a session."""
     lines = _or_damage(lambda _: [f'Wiki "{one_line(wiki.config.name)}": {_counts(wiki)}.'], wiki)
-    for part in (_broken, _waiting, last_lint, _queued, _baseline, _open_work, _changed_pages, _changed_sources):
-        lines += _or_damage(part, wiki)
+    parts = (_broken, _waiting, last_lint, _queued, _baseline, _checkpoint, _open_work, _changed_pages,
+             _changed_sources)
+    for part in parts:
+        lines += [line for line in _or_damage(part, wiki) if line not in lines]  # one file can stop two parts
     shown = "\n".join(lines)
     return shown if len(shown) <= MAX_TEXT else f"{shown[:MAX_TEXT]}\n(cut off)"
 
@@ -71,14 +72,9 @@ def _waiting(wiki: Wiki) -> list[str]:
 
 
 def last_lint(wiki: Wiki) -> list[str]:
-    last = None
-    for line in (state.read_bytes(wiki.vault.ops_ledger) or b"").splitlines():
-        try:
-            record = json.loads(line)
-        except (ValueError, RecursionError):
-            raise WikiError(f"{wiki.vault.ops_ledger} holds a line that is not JSON") from None
-        if isinstance(record, dict) and record.get("kind") == "lint" and record.get("result") == "committed":
-            last = record.get("ended")
+    passes = [result.get("ended") for result in state.read_results(wiki.vault)
+              if result.get("kind") == "lint" and result.get("result") == "committed"]
+    last = passes[-1] if passes else None
     return [f"Last lint pass: {last or 'none yet'}."]
 
 
@@ -88,9 +84,16 @@ def _queued(wiki: Wiki) -> list[str]:
 
 
 def _baseline(wiki: Wiki) -> list[str]:
-    if wiki.config.baseline == "none" or wiki.vault.baseline.is_file():
+    signoff.baseline_declared(wiki.vault)  # refuses a damaged record, also where the settings ask for none
+    return ["Baseline: not declared yet, so no answers can be filed."] if signoff.filing_refusal(wiki) else []
+
+
+def _checkpoint(wiki: Wiki) -> list[str]:
+    if not signoff.checkpoint_due(wiki):
         return []
-    return ["Baseline: not declared yet, so no answers can be filed."]
+    count = signoff.ingests_since_checkpoint(wiki.vault)
+    return [(f"Checkpoint due: {count} sources were ingested since a person last looked whether the pages give away "
+            "the focus question. `llm-wiki checkpoint --affirmed yes`, or `no`.")]
 
 
 def _open_work(wiki: Wiki) -> list[str]:

@@ -5,18 +5,20 @@ from __future__ import annotations
 import os
 import shutil
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from llm_wiki import clock, index, log, pages, schema, state, tx, validate
+from llm_wiki import clock, index, log, pages, rules, schema, state, tx, validate
 from llm_wiki.errors import RefusedError, WikiError
-from llm_wiki.paths import Vault
+from llm_wiki.paths import SYSTEM_PAGES, Vault
 from llm_wiki.state import Operation, Wiki
 from llm_wiki.tx import Change, Changes
 
 MAX_FAILED_ROUNDS = 3
-_DELETED = "the live page was deleted since it was staged; ask whoever did that, or abandon the operation"
+_DROPPED = "dropped-"  # drafts that nobody has to look at any more
+_DELETED = (f"the live page was deleted since it was staged. To go on without it, take it out of {rules.DISPOSITIONS}, "
+            "and its draft out of staging with `op drop`; if it looks like a mistake, tell the person")
 VALIDATE = "validate"
 VERIFY = "verify"
 
@@ -25,10 +27,14 @@ VERIFY = "verify"
 class Commit:
     created: list[str]
     updated: list[str]
+    traced: list[str] = field(default_factory=list)
 
 
-def begin(wiki: Wiki, kind: str, subject: str) -> Operation:
-    """Take the operation lock and make an empty staging folder."""
+def begin(  # noqa: PLR0913 - what an operation is about differs from kind to kind
+    wiki: Wiki, kind: str, subject: str, *, source: str | None = None, supersedes: str | None = None,
+    newer: str | None = None, question: str | None = None, files: Mapping[str, bytes] | None = None,
+) -> Operation:
+    """Take the operation lock and make a staging folder. `files` go into the operation's folder."""
     vault = wiki.vault
     with tx.writing(vault):
         current = state.holder(vault)
@@ -40,8 +46,11 @@ def begin(wiki: Wiki, kind: str, subject: str) -> Operation:
                 shutil.rmtree(folder, ignore_errors=True)  # old drafts must not stop new work
         now = wiki.now()
         operation = Operation(f"{now:%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}", kind, log.one_line(subject),
-                              clock.stamp(now))
+                              clock.stamp(now), source=source, supersedes=supersedes, newer=newer,
+                              question=question)
         vault.staging(operation.id).mkdir(parents=True)
+        for name, data in (files or {}).items():
+            state.write_new(vault.staging(operation.id).parent / name, data)
         state.save_operation(vault, operation)
         # An empty lock file is a begin that died before it wrote its name.
         vault.op_lock.unlink(missing_ok=True)
@@ -69,12 +78,17 @@ def stage(wiki: Wiki, op_id: str, slug: str) -> Staged:
     vault = wiki.vault
     with tx.writing(vault):
         operation = state.load_operation(vault, op_id)
+        slug = _slug(vault, op_id, slug)
         live = pages.files(vault).get(slug)
         if live is None:
             raise RefusedError(f"{slug}: {_DELETED}" if slug in operation.base else
                                f"there is no page {slug!r}; write a new page straight into staging")
-        copy = vault.staging(op_id) / f"{slug}.md"
+        copy = state.staging_folder(vault, op_id) / f"{slug}.md"
         data = live.read_bytes()
+        if why := rules.of(operation).stage_refusal(operation, pages.decode(slug, data)):
+            raise RefusedError(f"{slug}: {why}")
+        if live.is_symlink() and (why := rules.unusable(slug, live)):
+            raise RefusedError(f"{slug}: {rules.to_repair(why)}")
         aside = _aside(vault, op_id) / slug
         if os.path.lexists(copy):
             drafts = _drafts(aside)
@@ -100,8 +114,75 @@ def stage(wiki: Wiki, op_id: str, slug: str) -> Staged:
         return Staged(copy, _drafts(aside))
 
 
+def drop(wiki: Wiki, op_id: str, name: str) -> Path | None:
+    """Take a draft out of staging that is not needed, whatever it is called. Returns where it is now.
+
+    Drafts of the page that were moved aside before count as not needed from then on. None means that there was nothing
+    in the draft to keep, because the live page says the same.
+    """
+    vault = wiki.vault
+    with tx.writing(vault):
+        operation = state.load_operation(vault, op_id)
+        staging = state.staging_folder(vault, op_id)
+        there = {path.relative_to(staging).as_posix(): path for path in staging.rglob("*")
+                 if path.is_symlink() or not path.is_dir()}
+        name = name if name in there else _at(vault, name, there) or f"{_slug(vault, op_id, name)}.md"
+        if name in rules.of(operation).extra:
+            raise RefusedError(f"{name} is no draft; the operation needs it")
+        slug = name.removesuffix(".md")
+        aside = _aside(vault, op_id) / slug.replace("/", "_")
+        waiting = _drafts(aside)
+        if name not in there and not waiting:
+            raise RefusedError(f"there is no draft of {slug!r} in staging")
+        number = 1
+        place: Path | None = None
+        live = pages.files(vault).get(slug)
+        # The copy of a page that was changed or deleted since can be the last one there is.
+        on_live = live is not None and state.sha256(live.read_bytes()) == operation.base.get(slug)
+        for draft in [*waiting, *([there[name]] if name in there else [])]:
+            if on_live and draft is there.get(name) and _is_plain_copy(draft, operation.base.get(slug)):
+                draft.unlink()
+                continue
+            aside.mkdir(parents=True, exist_ok=True)
+            while os.path.lexists(aside / f"{_DROPPED}{number}{draft.suffix}"):
+                number += 1
+            place = draft.replace(aside / f"{_DROPPED}{number}{draft.suffix}")
+        state.sync_folder(staging)
+        # Without the record a live page counts as not staged. A crash before this line only leaves it there.
+        operation.base.pop(slug, None)
+        state.save_operation(vault, operation)
+        return place
+
+
+def _slug(vault: Vault, op_id: str, name: str) -> str:
+    """Return the page that was meant by its name, its file, or the path of its file, as `ls` and Grep print it.
+
+    A page can be meant that is not live yet, or not any more. Its path is one in wiki/ or in staging.
+    """
+    name = name.removesuffix(".md")
+    if found := _at(vault, f"{name}.md", pages.files(vault)):
+        return found
+    homes = {os.path.realpath(folder) for folder in (vault.wiki, vault.derived, vault.staging(op_id))}
+    return Path(name).name if "/" in name and any(str(path.parent) in homes for path in _seen(vault, name)) else name
+
+
+def _at(vault: Vault, name: str, places: Mapping[str, Path]) -> str | None:
+    """Return which of these files a path leads to."""
+    asked = _seen(vault, name)
+    return next((key for key, path in places.items() if _seen(vault, str(path))[0] in asked), None)
+
+
+def _seen(vault: Vault, name: str) -> list[Path]:
+    """Return what a path means from here and from the folder of the wiki. The file itself can be a link."""
+    paths = [Path(os.path.normpath(folder / name)) for folder in (Path.cwd(), Path.cwd() / vault.root)]
+    return [Path(os.path.realpath(path.parent), path.name) for path in paths]
+
+
 def _aside(vault: Vault, op_id: str) -> Path:
-    """Return the folder with the drafts `op stage` moved out of the way: one folder per page."""
+    """Return the folder with the drafts that were moved out of staging: one folder per page.
+
+    A number as a name means that somebody still has to look at the draft.
+    """
     return vault.staging(op_id).parent / "earlier"
 
 
@@ -115,50 +196,115 @@ def _is_plain_copy(path: Path, base: str | None) -> bool:
     return path.is_file() and not path.is_symlink() and state.sha256(path.read_bytes()) == base
 
 
-def _staged_pages(
-    wiki: Wiki, operation: Operation, files: Mapping[str, bytes],
+def _staged_pages(  # noqa: C901 - rule by rule
+    wiki: Wiki, operation: Operation, files: Mapping[str, bytes], found: Sequence[str] = (),
 ) -> dict[str, tuple[pages.Page, bytes | None]]:
     """Return each staged page with the live content it replaces.
 
     Refuses files that are no page, and pages that no longer fit what is live.
     """
     live = pages.files(wiki.vault)
-    problems = []
+    own = rules.of(operation)
+    problems = list(found)
     staged: dict[str, tuple[pages.Page, bytes | None]] = {}
     for name, data in files.items():
+        if name in own.extra:
+            continue
         slug = name.removesuffix(".md")
         before = state.read_bytes(wiki.vault.page(slug)) if slug in live else None
         if slug == name or not schema.SAFE_SLUG.fullmatch(slug) or wiki.schema.of_slug(slug) is None:
             forms = ", ".join(f"{kind.slug_form}.md" for kind in wiki.schema.kinds)
-            problems.append(f"{name}: not a page name; pages are named {forms}")
-        elif slug in live and slug not in operation.base:
-            problems.append(f"{slug}: this page exists already; run `op stage`, which moves this draft aside, "
-                            "and put its changes into the copy")
+            problems.append(f"{name}: not a page name; pages are named {forms}. `op drop` takes a file out that is not "
+                            "needed")
         elif slug in operation.base and before is None:
             problems.append(f"{slug}: {_DELETED}")
+        elif wiki.vault.page(slug).is_symlink():
+            why = rules.unusable(slug, live[slug]) if slug in live else None
+            problems.append(f"{slug}: {own.blocked(operation, slug, why)}" if why else
+                            f"{slug}: in wiki/ there is a link with this name, and it leads nowhere; give the page "
+                            "another name, or a person deletes the link")
+        elif slug in live and slug not in operation.base:
+            problems.append(f"{slug}: {own.taken(operation, slug)}")
+        elif before is not None and state.sha256(before) != operation.base[slug] and name in operation.made:
+            problems.append(f"{slug}: the live page has changed; run `op validate` again, and the tool makes its copy "
+                            "anew")
         elif before is not None and state.sha256(before) != operation.base[slug]:
             problems.append(f"{slug}: the live page has changed since it was staged; run `op stage` again, which "
                             "moves this draft aside, and put its changes into the new copy")
         else:
             staged[slug] = (pages.decode(slug, data), before)
-    if not files:
+    if not set(files) - own.extra:
         problems.append("nothing is staged")
     problems += _unused_drafts(wiki.vault, operation, files, live)
-    drafts = {slug: page for slug, (page, _) in staged.items()}
-    problems += [str(problem) for problem in validate.check_set(drafts, live, wiki.schema, wiki.config.timezone)]
+    both = {slug: (page, pages.decode(slug, before) if before is not None else None)
+            for slug, (page, before) in staged.items()}
+    problems += _form(wiki, operation, both, live)
+    problems += _code_blocks(operation, both)
+    problems += own.problems(wiki, operation, rules.Staging(both, files, frozenset(live)))
     if problems:
-        raise RefusedError("the staged pages are not right yet:", problems)
+        raise RefusedError("the staged pages are not right yet:", dict.fromkeys(problems))
     return staged
+
+
+def _form(
+    wiki: Wiki, operation: Operation, staged: Mapping[str, tuple[pages.Page, pages.Page | None]],
+    live: Mapping[str, Path],
+) -> list[str]:
+    """Check the form of the drafts. What was wrong before, and is not the author's to change, is no reason to stop."""
+    drafts, old, fields = {}, {}, {}
+    for slug, (page, before) in staged.items():
+        drafts[slug] = page
+        if before and f"{slug}.md" in operation.made:
+            # The tool sets this date, so a fault in it is gone, and the other faults must read the same without it.
+            updated = pages.raw_field(page.text, "updated") or operation.started
+            old[slug] = pages.parse(slug, pages.with_field(before.text, "updated", updated))
+        elif before:
+            fields[slug] = before.front
+            drafts[slug] = page if page.error else pages.parse(slug, pages.without_traces(
+                page.text, _kept_lines(page, before, live)))
+    known = set(validate.check_set(old, live, wiki.schema, wiki.config.timezone))
+    return [str(problem) for problem in validate.check_set(drafts, live, wiki.schema, wiki.config.timezone, fields)
+            if problem not in known]
+
+
+def _kept_lines(page: pages.Page, before: pages.Page, live: Collection[str]) -> set[str]:
+    """Return the lines under the traces that a draft kept, and that may have the faults they have on the live page.
+
+    Such a line can be written a little differently. One that had no fault may not get one that way.
+    """
+    fine = {*(slug for slug in live if not slug.startswith(f"{schema.DERIVED}-")), *SYSTEM_PAGES}
+    faulty = {rules.wording(entry) for entry in pages.traces(before.text)
+              if not (validate.is_trace(entry.text) and fine.issuperset(pages.wikilinks(entry.text)))}
+    return {entry.text for entry in pages.traces(page.text) if rules.wording(entry) in faulty}
+
+
+def _code_blocks(
+    operation: Operation, staged: Mapping[str, tuple[pages.Page, pages.Page | None]],
+) -> Iterator[str]:
+    """Report what the lines that were kept under the traces do to the rest of the page. `_form` does not see them."""
+    for slug, (page, before) in staged.items():
+        if before is None or page.error or f"{slug}.md" in operation.made:
+            continue
+        if page.open_code_block and not before.open_code_block:
+            yield f"{slug}: {validate.OPEN_CODE_BLOCK}"
+            continue
+        then = {rules.wording(entry) for entry in pages.traces(before.text) if entry.code}
+        for entry in pages.traces(page.text):
+            if entry.code and entry.targets and rules.wording(entry) not in then:
+                yield (f"{slug}: a line under ## {schema.TRACES} stands in a code block (```), where it is no link; "
+                       f"put it above or below the block: {entry.text}")
 
 
 def _unused_drafts(
     vault: Vault, operation: Operation, files: Mapping[str, bytes], live: Mapping[str, Path],
 ) -> Iterator[str]:
     """Yield the drafts that were moved aside and then left out, for example because a crash hid the message."""
+    left_alone = rules.of(operation).left_alone(files, live)
+    ingest = operation.source is not None
     for folder in sorted(_aside(vault, operation.id).glob("*")):
         drafts, slug = _drafts(folder), folder.name
         copy = files.get(f"{slug}.md")
-        if not drafts or (copy is not None and state.sha256(copy) != operation.base.get(slug)):
+        if not drafts or left_alone(slug) or (copy is not None and state.sha256(copy) != operation.base.get(slug)):
             continue
         if copy is not None:
             todo = "put the changes into the staged copy, or "
@@ -166,26 +312,56 @@ def _unused_drafts(
             todo = "run `op stage` again and put the changes into the copy, or "
         else:
             todo = "the live page was deleted; "
-        yield (f"{slug}: not used yet, and moved out of staging: {', '.join(map(str, drafts))}; {todo}delete {folder} "
-               "if they are not needed")
+        yield (f"{slug}: not used yet, and moved out of staging: {', '.join(map(str, drafts))}; {todo}" + (
+            f"put the page under '{rules.SKIP}' and use `op drop` if it needs no change" if ingest else
+            "use `op drop` if they are not needed"))
 
 
-def check(wiki: Wiki, op_id: str) -> None:
-    """Run the code checks on staging. A failure is one round; after the third the operation is abandoned."""
+def check(wiki: Wiki, op_id: str) -> list[str]:
+    """Complete staging, then run the code checks on it, and return the pages that will be written.
+
+    A failure is one round; after the third the operation is abandoned.
+    """
     with tx.writing(wiki.vault) as writer:
         operation = state.load_operation(wiki.vault, op_id)
         operation.passed.pop(VALIDATE, None)
-        files = {}
+        files: dict[str, bytes] = {}
         try:
-            files = state.staged_files(wiki.vault, op_id)
-            _staged_pages(wiki, operation, files)
+            before = state.staged_files(wiki.vault, op_id)
+            done = rules.of(operation).prepare(wiki, operation, before)
+            _write_staging(wiki.vault, operation, before, done.files)
+            files = done.files
+            _staged_pages(wiki, operation, files, done.problems)
+        except rules.LivePageError:
+            raise
         except RefusedError as error:
-            _fail_round(wiki, writer, operation, error)
+            fail_round(wiki, writer, operation, error)
         operation.passed[VALIDATE] = state.digest(files)
         state.save_operation(wiki.vault, operation)
+        return sorted(name.removesuffix(".md") for name in files if name.endswith(".md"))
 
 
-def _fail_round(wiki: Wiki, writer: tx.Writer, operation: Operation, error: RefusedError) -> None:
+def _write_staging(
+    vault: Vault, operation: Operation, before: Mapping[str, bytes], after: Mapping[str, bytes],
+) -> None:
+    """Write what the tool added. The record goes first: it must know every page the tool made."""
+    if before == after:
+        return
+    state.save_operation(vault, operation)
+    staging = vault.staging(operation.id)
+    for name in set(before) - set(after):
+        (staging / name).unlink()
+    # Beside staging, so a half file can never pass for a draft.
+    whole = staging.parent / "stage.tmp"
+    for name, data in after.items():
+        if before.get(name) != data:
+            whole.unlink(missing_ok=True)
+            state.write_new(whole, data)
+            whole.replace(staging / name)
+    operation.earlier = {}  # the caller saves this
+
+
+def fail_round(wiki: Wiki, writer: tx.Writer, operation: Operation, error: RefusedError) -> None:
     operation.failed_rounds += 1
     state.save_operation(wiki.vault, operation)
     left = MAX_FAILED_ROUNDS - operation.failed_rounds
@@ -202,6 +378,8 @@ def commit(
     op_id: str,
     lines: Sequence[str] = (),
     also: Callable[[], Changes] | None = None,
+    *,
+    accept_partial: bool = False,
 ) -> Commit:
     """Put the staged pages live, with index, log, ledgers and the release of the lock, as one transaction.
 
@@ -212,45 +390,68 @@ def commit(
         operation = state.load_operation(vault, op_id)
         files = state.staged_files(vault, op_id)
         now_staged = state.digest(files)
-        for name in (VALIDATE, VERIFY):
-            if operation.passed.get(name) != now_staged:
-                why = "staging changed after it passed" if name in operation.passed else "it has not passed"
-                raise RefusedError(f"run `op {name}` first: {why}")
+        for step in (VALIDATE, VERIFY):
+            if operation.passed.get(step) != now_staged:
+                reason = "staging changed after it passed" if step in operation.passed else "it has not passed"
+                raise RefusedError(f"run `op {step}` first: {reason}")
+        own = rules.of(operation)
+        if why := own.commit_refusal(wiki):
+            raise RefusedError(why)
+        said = {name: operation.verdicts.get(f"{name} {now_staged}") for name in own.verifiers}
+        if any(verdict in {None, rules.VERIFIERS[name].bad} for name, verdict in said.items()):
+            raise RefusedError("run `op verify` first: the verifiers have not passed exactly these drafts")
+        if said.get("citation-verifier") == rules.PARTIAL and not accept_partial:
+            raise RefusedError("the citation check found small gaps. A person decides whether the page is filed with "
+                               "them: show them the findings, and if they agree, use --accept-partial")
         staged = _staged_pages(wiki, operation, files)
         pairs = {slug: Change(before, files[f"{slug}.md"]) for slug, (_, before) in sorted(staged.items())}
         created = [slug for slug, pair in pairs.items() if pair.before is None]
-        updated = [slug for slug, pair in pairs.items() if pair.before is not None and pair.after != pair.before]
-        if not created and not updated:
+        changed = [slug for slug, pair in pairs.items() if pair.before is not None and pair.after != pair.before]
+        # A page of an older version is made by the tool as well, but `stale` is a real change.
+        traced = [slug for slug in changed if f"{slug}.md" in operation.made and slug != operation.supersedes]
+        updated = [slug for slug in changed if slug not in traced]
+        if not created and not changed:
             raise RefusedError("no staged page differs from the live one, so there is nothing to commit")
-        changes = {vault.page(slug): pairs[slug] for slug in [*created, *updated]}
-        changes |= also() if also else {}
-        summary = [f"{label}: {log.links(slugs)}"
-                   for label, slugs in (("Created", created), ("Updated", updated)) if slugs]
-        entry = log.Entry(operation.kind, operation.subject, [*summary, *lines])
-        record = {"created": created, "updated": updated}
-        changes |= bookkeeping(wiki, {slug: staged[slug][0] for slug in [*created, *updated]}, entry)
+        changes = {vault.page(slug): pairs[slug] for slug in [*created, *changed]}
+        changes |= {**own.also(wiki, operation, created), **(also() if also else {})}
+        verdicts = [f"{name.split('-')[0].capitalize()}: {verdict}" for name, verdict in said.items()]
+        entry = log.Entry(operation.kind, own.subject(operation, created),
+                          [*own.lines(operation, created, updated, traced), *verdicts, *lines])
+        record: dict[str, object] = {"created": created, "updated": updated}
+        record |= {"traced": traced} if traced else {}
+        record |= {"source": operation.source} if operation.source else {}
+        record |= {"verdicts": said} if said else {}
+        # A line the tool adds does not vouch for the rest of a page that somebody changed by hand.
+        ledger = state.load_pages_ledger(vault)
+        by_hand = {slug for slug in changed if f"{slug}.md" in operation.made
+                   and ledger.get(slug) != state.sha256(pairs[slug].before or b"")}
+        changes |= bookkeeping(wiki, {slug: staged[slug][0] for slug in [*created, *changed]}, entry, by_hand)
         changes |= _closing(wiki, operation.holder, "committed", record)
         writer.apply(changes)
         shutil.rmtree(vault.staging(op_id).parent, ignore_errors=True)
-        return Commit(created, updated)
+        return Commit(created, updated, traced)
 
 
-def bookkeeping(wiki: Wiki, changed: Mapping[str, pages.Page | None], entry: log.Entry) -> Changes:
-    """Return the new index, log and page ledger for a set of changed pages. None marks a deleted page."""
+def bookkeeping(
+    wiki: Wiki, changed: Mapping[str, pages.Page | None], entry: log.Entry, by_hand: Collection[str] = (),
+) -> Changes:
+    """Return the new index, log and page ledger for a set of changed pages. None marks a deleted page.
+
+    The ledger keeps what it says about pages `by_hand`, so `status` goes on naming them.
+    """
     vault = wiki.vault
-    old_index, old_log, old_ledger = (state.read_bytes(path) for path in (vault.index, vault.log, vault.pages_ledger))
+    old_log, entries = state.read_log(vault)
+    old_index, old_ledger = state.read_bytes(vault.index), state.read_bytes(vault.pages_ledger)
     all_pages = pages.load_all(vault)
     ledger = state.parse_pages_ledger(vault, old_ledger)
     for slug, page in changed.items():
         all_pages.pop(slug, None)
-        ledger.pop(slug, None)
         if page is not None:
             all_pages[slug] = page
-            ledger[slug] = state.sha256(page.text.encode())
-    try:
-        entries = (old_log or b"").decode("utf-8")
-    except UnicodeDecodeError as error:
-        raise WikiError(f"{vault.log} is damaged: not UTF-8 text") from error
+        if slug not in by_hand:
+            ledger.pop(slug, None)
+            if page is not None:
+                ledger[slug] = state.sha256(page.text.encode())
     return {
         vault.index: Change(old_index, index.render(all_pages, wiki.schema).encode()),
         vault.log: Change(old_log, log.append(entries, entry, wiki.now()).encode()),
@@ -285,3 +486,31 @@ def abandon(wiki: Wiki, op_id: str, reason: str) -> None:
         if current.id != op_id:
             raise RefusedError(f"operation {op_id} is not the open one; the lock is held by {current}")
         _abandon(wiki, writer, current, reason)
+
+
+def decline(wiki: Wiki, question: str, why: str) -> None:
+    """Log a question whose answer was not filed. The log shows what was asked, also when nothing came of it."""
+    vault = wiki.vault
+    with tx.writing(vault) as writer:
+        now = clock.stamp(wiki.now())
+        entry = log.Entry("query", short(question), [f"Question: {question}", f"Filed: {why}"])
+        line = {"id": uuid.uuid4().hex[:12], "kind": "query", "subject": short(question), "started": now, "ended": now,
+                "result": "declined", "reason": why}
+        (old_log, entries), ledger = state.read_log(vault), state.read_bytes(vault.ops_ledger)
+        writer.apply({
+            vault.log: Change(old_log, log.append(entries, entry, wiki.now()).encode()),
+            vault.ops_ledger: Change(ledger, state.with_result(ledger, line)),
+        })
+
+
+def note(wiki: Wiki, writer: tx.Writer, operation: Operation, result: str, details: Mapping[str, object]) -> None:
+    """Add a line about an operation that goes on."""
+    ledger = state.read_bytes(wiki.vault.ops_ledger)
+    line = {**vars(operation.holder), "ended": clock.stamp(wiki.now()), "result": result, **details}
+    writer.apply({wiki.vault.ops_ledger: Change(ledger, state.with_result(ledger, line))})
+
+
+def short(question: str) -> str:
+    """Return the start of a question, for a heading."""
+    text = log.one_line(question)
+    return text if len(text) <= 60 else f"{text[:60].rsplit(' ', 1)[0]} …"

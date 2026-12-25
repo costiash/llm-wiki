@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
-from llm_wiki import __version__, child, config, readers, state, status, tx
+from llm_wiki import __version__, child, config, readers, rules, signoff, state, status, tx, yamlio
 from llm_wiki.config import Config
 from llm_wiki.errors import WikiError
 from llm_wiki.install import files, init
@@ -22,6 +24,7 @@ OK = "ok"
 NOTE = "note"
 PROBLEM = "PROBLEM"
 CHILD_SECONDS = 180
+GUARD_SECONDS = 10
 _T = TypeVar("_T", dict[str, Any], list[Any])
 _LOCAL = "settings.local.json"
 _QUESTION = ("What is this wiki called? Its name is in the project instructions you were given at the start "
@@ -43,8 +46,8 @@ class Finding:
 def run(vault: Vault, *, ask_claude: bool = True) -> Iterator[Finding]:
     """Yield the findings one by one, because the last check takes a while."""
     checks: list[Callable[[Wiki], Iterator[Finding]]] = [
-        _versions, _readers, _parts, _installed, _rules, _hooks, _project_side, _pages, _raw, _history, _open_work,
-        _sandbox,
+        _versions, _readers, _parts, _installed, _rules, _agents, _guard, _hooks, _project_side, _pages, _raw, _history,
+        _baseline, _open_work, _sandbox,
     ]
     try:
         wiki = Wiki(vault, config.load(vault.config))
@@ -128,9 +131,51 @@ def _rules(wiki: Wiki) -> Iterator[Finding]:
         there = _part(_part(settings, "permissions", dict), "deny", list)
         if gone := [rule for rule in wanted if rule not in there]:
             yield Finding(PROBLEM, f"{path} no longer holds these rules, which protect the wiki: {', '.join(gone)}")
-        starts = _part(_part(settings, "hooks", dict), "SessionStart", list)
-        if side == "vault" and "status --session" not in json.dumps(starts):
-            yield Finding(PROBLEM, f"{path} no longer runs `llm-wiki status --session` when a session starts")
+        if side == "vault":
+            hooks = _part(settings, "hooks", dict)
+            if "status --session" not in json.dumps(_part(hooks, "SessionStart", list)):
+                yield Finding(PROBLEM, f"{path} no longer runs `llm-wiki status --session` when a session starts")
+            if not _runs(_part(hooks, "PreToolUse", list), _record(wiki)["guard"]):
+                yield Finding(PROBLEM, f"{path} no longer runs `llm-wiki guard` before every edit and command")
+
+
+def _runs(groups: list[Any], wanted: list[dict[str, Any]]) -> bool:
+    """Whether the settings start these hooks for the same tools. A person may have added more of them."""
+    there = [group for group in groups if isinstance(group, dict)]
+    return all(
+        any(hook in _part(group, "hooks", list) and _fits(group.get("matcher"), tool) for group in there)
+        for part in wanted for hook in part["hooks"] for tool in part["matcher"].split("|"))
+
+
+def _fits(matcher: object, tool: str) -> bool:
+    """Read a matcher as Claude Code does: names, or a regular expression if there is more in it than names."""
+    if matcher is None:
+        return True
+    if not isinstance(matcher, str):
+        return False
+    if matcher in {"", "*"}:
+        return True
+    if re.fullmatch(r"[\w|, -]+", matcher):
+        return tool in re.split(r"[|, ]+", matcher)
+    try:
+        return re.search(matcher, tool) is not None
+    except re.error:
+        return False
+
+
+def _guard(wiki: Wiki) -> Iterator[Finding]:
+    """Start the hook the way Claude Code does, with a call it has to refuse. _rules says if the settings lack it."""
+    call = {"tool_name": "Write", "tool_input": {"file_path": str(wiki.vault.index)}, "cwd": str(wiki.vault.root)}
+    environment = {**os.environ, "CLAUDE_PROJECT_DIR": str(wiki.vault.root)}
+    for command in [hook["command"] for group in _record(wiki)["guard"] for hook in group["hooks"]]:
+        done = subprocess.run(["/bin/sh", "-c", command], input=json.dumps(call), capture_output=True, text=True,
+                              cwd=wiki.vault.root, env=environment, timeout=GUARD_SECONDS, check=False)
+        if done.returncode == 0 and '"deny"' in done.stdout:
+            yield Finding(OK, "the guard refuses writes where only the tool writes")
+        else:
+            errors = "\n".join(line for line in done.stderr.splitlines() if "the guard gave no answer" not in line)
+            said = one_line(errors or done.stdout)[:300] or f"it said nothing (exit code {done.returncode})"
+            yield Finding(PROBLEM, f"the guard does not work, so a session in the wiki cannot run a command: {said}")
 
 
 def _hooks(wiki: Wiki) -> Iterator[Finding]:
@@ -144,7 +189,8 @@ def _hooks(wiki: Wiki) -> Iterator[Finding]:
     local = [(path, value) for path, value in said if path.name == _LOCAL and isinstance(value, bool)]
     for path, value in local[-1:] or said:
         if value is True:
-            yield Finding(PROBLEM, f"{path} switches off all hooks, so a session is not told what state the wiki is in")
+            yield Finding(PROBLEM, f"{path} switches off all hooks: the guard does not run, and a session is not told "
+                                   "what state the wiki is in")
 
 
 def _settings_files(root: Path) -> list[Path]:
@@ -194,7 +240,8 @@ def _project_side(wiki: Wiki) -> Iterator[Finding]:
 
 def _record(wiki: Wiki) -> dict[str, Any]:
     record = _json(wiki.vault.installed)
-    parts = {"version": str, "settings": dict, "managed": dict, "project": dict, "deny": dict}
+    parts = {"version": str, "settings": dict, "managed": dict, "project": dict, "deny": dict,
+             "guard": list}
     if not all(isinstance(record.get(name), kind) for name, kind in parts.items()):
         raise WikiError(f"{wiki.vault.installed} is missing or damaged, so the files of the tool cannot be checked")
     return record
@@ -237,7 +284,12 @@ def _raw(wiki: Wiki) -> Iterator[Finding]:
 
 
 def _history(wiki: Wiki) -> Iterator[Finding]:
-    status.last_lint(wiki)  # refuses a damaged file
+    state.read_results(wiki.vault)  # both refuse a damaged file
+    yield from ()
+
+
+def _baseline(wiki: Wiki) -> Iterator[Finding]:
+    signoff.baseline_declared(wiki.vault)
     yield from ()
 
 
@@ -256,8 +308,44 @@ def _sandbox(wiki: Wiki) -> Iterator[Finding]:
                                 "write pages")
 
 
+def _agents(wiki: Wiki) -> Iterator[Finding]:
+    """Claude Code finds a verifier by the name in its file, and says nothing about a file it cannot read."""
+    folder = wiki.vault.root / ".claude" / "agents"
+    broken = [name for name in rules.VERIFIERS
+              if not _is_agent(name, state.read_bytes(folder / f"{name}.md") or b"")]
+    if broken:
+        yield Finding(PROBLEM, f"Claude Code cannot start these verifiers: {', '.join(broken)}. The head of their file "
+                               "in .claude/agents/ is damaged or the file is missing")
+
+
+def _is_agent(name: str, data: bytes) -> bool:
+    """Read the head of an agent file as Claude Code does, which is less strict than YAML: it needs these two."""
+    text = data.decode("utf-8-sig", "replace").replace("\r\n", "\n")
+    match = re.match(r"---\s*\n(.*?)---", text, re.DOTALL)
+    head = re.sub(r"^([\w-]+:)[ \t]+", r"\1 ", match[1], flags=re.MULTILINE) if match else ""
+    # If the head is no YAML, Claude Code puts quotes around odd values and tries once more.
+    for tried in (head, re.sub(r"^([A-Za-z_-]+): (.+)$", _quoted, head, flags=re.MULTILINE)):
+        try:
+            found = yamlio.load_text(tried)
+        except ValueError:
+            continue
+        about = found.get("description") if isinstance(found, dict) else None
+        return isinstance(found, dict) and found.get("name") == name and isinstance(about, str) and bool(about)
+    return False
+
+
+def _quoted(line: re.Match[str]) -> str:
+    """Return a line `name: value` with quotes around the value, if Claude Code would put them there."""
+    name, value = line.groups()
+    if re.fullmatch(r"\".*\"|'.*'|\[[^\[\]]*\]", value) or not re.search(r"[{}\[\]*&#!|>%@`]|: ", value):
+        return line[0]
+    return f"{name}: {json.dumps(value, ensure_ascii=False)}"
+
+
 def _judge(wiki: Wiki) -> Iterator[Finding]:
-    answer = child.judge(wiki.vault, _QUESTION, _ANSWER, model=wiki.config.models.verifier, seconds=CHILD_SECONDS)
+    # With an agent, as `op verify` does it: a later Claude Code may treat agents in another way.
+    question = child.Question(_QUESTION, _ANSWER, wiki.config.models.verifier, rules.Answer.verifiers[0])
+    answer = child.judge(wiki.vault, question, seconds=CHILD_SECONDS)
     if answer.data is None:
         why = one_line(answer.problem or "")
         yield Finding(PROBLEM, f"a Claude session started by llm-wiki gives no answer: {why}")

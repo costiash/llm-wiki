@@ -1,0 +1,2430 @@
+set -- one raw/a.md
+shift
+rm "$1"
+---
+rm() { command rm -i "$@" < /dev/null; }
+rm -f wiki/a.md
+---
+arr=(x y)
+arr[0]=raw/a.md
+arr[1]=raw/b.md
+for f in "${arr[@]}"; do rm "$f"; done
+---
+set -- -v sub/n.md raw/a.md
+[ "$1" = "-v" ] && shift
+shift
+sed -i 's/teh/the/' "$1"
+---
+mv() { command mv -v "$@"; }
+mv wiki/a.md wiki/c.md
+---
+if true; then
+  f() { rm "$1"; }
+else
+  f() { echo "$1"; }
+fi
+f raw/a.md
+---
+declare -a arr=()
+arr[${#arr[@]}]=raw/a.md
+rm "${arr[@]}"
+---
+fix() {
+  while [[ -n "${1:-}" ]]; do
+    perl -pi -e 's/teh/the/' "$1"
+    shift
+  done
+}
+fix sub/n.md raw/a.md
+---
+walk() { local d; for d in "$1"/*/; do [ -d "$d" ] && walk "${d%/}"; done; rm -f "$1"/a.md; }
+walk .
+---
+files=(); read -ra files <<< "raw/a.md raw/b.md"; rm "${files[@]}"
+---
+files=(); IFS=, read -ra files <<< "raw/a.md,raw/b.md"; rm "${files[@]}"
+---
+set -- sub/n.md sub/m.md wiki/a.md
+while (( $# > 0 )); do
+  sed -i 's/teh/the/' "$1"
+  shift
+done
+---
+del() { rm "$1"; [ $# -gt 1 ] && { shift; del "$@"; }; return 0; }
+del sub/n.md raw/a.md
+---
+files=()
+IFS=$'\n' read -r -d '' -a files < <(ls raw/*.md && printf '\0')
+rm "${files[@]}"
+---
+del() { [ $# -eq 0 ] && return; rm "$1"; shift; del "$@"; }
+del sub/n.md sub/m.md raw/a.md
+---
+arr=(sub/n.md)
+arr[1]=raw/a.md
+rm "${arr[@]}"
+---
+process() {
+  local verbose=0 out=
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -v) verbose=1; shift ;;
+      -o) out="$2"; shift 2 ;;
+      *) break ;;
+    esac
+  done
+  cat "$@" > "$out"
+}
+process -v -o wiki/new.md sub/n.md sub/m.md
+---
+cp() { command cp -v "$@"; }
+cp sub/n.md wiki/new.md
+---
+f() { rm "$1"; }
+f raw/a.md
+f() { echo "$1"; }
+f raw/a.md
+---
+process() {
+  local out=/tmp/out/x
+  local files=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --out) out=$2; shift 2;;
+      *) files+=("$1"); shift;;
+    esac
+  done
+  cat "${files[@]}" > "$out"
+}
+process sub/n.md --out wiki/new.md
+---
+sed() { command sed -E "$@"; }
+for f in wiki/*.md; do sed -i 's/(teh)/the/' "$f"; done
+---
+process() {
+  local files=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --fix) FIX=1; shift;;
+      *) files+=("$1"); shift;;
+    esac
+  done
+  sed -i 's/teh/the/' "${files[@]}"
+}
+process --fix sub/n.md wiki/a.md
+---
+function sed() {
+  /usr/bin/sed "$@"
+}
+sed -i 's/teh/the/' raw/a.md
+---
+files=()
+readarray -t files < <(find wiki -name '*.md')
+sed -i 's/teh/the/' "${files[@]}"
+---
+conv() {
+  while getopts "n" opt; do :; done
+  shift $((OPTIND-1))
+  sed -i 's/teh/the/' "$1"
+}
+conv -n wiki/a.md
+---
+local_files=()
+mapfile -t local_files < <(ls raw/*.md)
+rm -f "${local_files[@]}"
+---
+fix() { while [ "$#" -gt 0 ]; do f="$1"; shift; sed -i 's/teh/the/' "$f"; done; }
+fix sub/n.md wiki/a.md
+---
+tee() { command tee "$@" > /dev/null; }
+echo x | tee raw/a.md
+---
+fix() {
+  while (( $# )); do
+    sed -i 's/teh/the/' "$1"
+    shift
+  done
+}
+fix sub/n.md sub/m.md wiki/a.md
+---
+bash -s sub/n.md raw/a.md <<'EOF'
+while [ $# -gt 0 ]; do rm "$1"; shift; done
+EOF
+---
+cat > /tmp/fix.sh <<'EOF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do
+  sed -i 's/teh/the/g' "$1"
+  shift
+done
+EOF
+chmod +x /tmp/fix.sh
+/tmp/fix.sh sub/n.md wiki/a.md
+---
+bash -c 'while [ $# -gt 0 ]; do rm "$1"; shift; done' _ sub/n.md raw/a.md
+---
+bash -c 'shift; rm "$1"' _ sub/n.md raw/a.md
+---
+cat > /tmp/run.sh <<EOF
+rm \$1/a.md
+EOF
+bash /tmp/run.sh raw
+---
+cat > sub/tool <<'EOF'
+rm raw/a.md
+EOF
+chmod +x sub/tool && ./sub/tool
+---
+cat > sub/tool <<'EOF'
+cd raw
+rm a.md
+EOF
+chmod 755 sub/tool
+sub/tool
+---
+printf '%s\n' 'sed -i s/teh/the/ wiki/a.md' > /tmp/go; chmod +x /tmp/go; /tmp/go
+---
+cat > /tmp/w.awk <<'EOF'
+#!/usr/bin/awk -f
+{ print > "wiki/new.md" }
+EOF
+chmod +x /tmp/w.awk; /tmp/w.awk sub/n.md
+---
+echo 'rm raw/a.md' > go; chmod +x go; ./go
+---
+cat > Makefile <<'EOF'
+PAGES := $(wildcard wiki/*.md)
+.PHONY: fix
+fix:
+	@for f in $(PAGES); do sed -i 's/teh/the/' $$f; done
+EOF
+make -s fix
+---
+read -r -d '' CODE <<'EOF'
+import os
+os.remove('raw/a.md')
+EOF
+python3 -c "$CODE"
+---
+python3 -c "import os; os.replace('sub/n.md', 'wiki/n.md')"
+---
+node -e "require('child_process').spawnSync('sed',['-i','s/teh/the/','raw/a.md'])"
+---
+python3 -c "import shutil; shutil.make_archive('raw/all', 'zip', 'sub')"
+---
+python3 -c "$(printf 'import os\nos.remove("raw/a.md")')"
+---
+perl -e 'symlink "/tmp/x", "wiki/new.md"'
+---
+CODE=$(cat <<'EOF'
+from pathlib import Path
+Path("raw/a.md").write_text("x")
+EOF
+)
+python3 -c "$CODE"
+---
+node -e "require('fs').symlinkSync('/tmp/x','wiki/new.md')"
+---
+node -e "require('fs').chmodSync('raw/a.md',0o600)"
+---
+node -e "require('fs').openSync('raw/a.md','w')"
+---
+python3 -c "from pathlib import Path; Path('sub/n.md').replace('wiki/n.md')"
+---
+python3 -c "import os; os.makedirs('wiki/topics/new', exist_ok=True)"
+---
+python3 -c "
+import fileinput
+for line in fileinput.input('wiki/a.md', inplace=True):
+    print(line.replace('teh', 'the'), end='')
+"
+---
+python3 -c "
+import fileinput, sys
+for line in fileinput.input(['raw/a.md', 'raw/b.md'], inplace=True, backup='.bak'):
+    sys.stdout.write(line.replace('teh', 'the'))
+"
+---
+node -e "$(cat <<'EOF'
+require('fs').unlinkSync('raw/a.md')
+EOF
+)"
+---
+python3 -c "
+import fileinput, sys
+for line in fileinput.input(sys.argv[1:], inplace=True):
+    print(line.replace('teh', 'the'), end='')
+" wiki/a.md
+---
+cd raw && python3 -c "
+import fileinput
+for line in fileinput.input('a.md', inplace=True):
+    print(line.replace('teh', 'the'), end='')"
+---
+python3 -c "import logging; logging.basicConfig(filename='wiki/log.md'); logging.error('x')"
+---
+perl -e "$(cat <<'EOF'
+unlink "raw/a.md";
+EOF
+)"
+---
+python3 -c "import os; os.chmod('raw/a.md', 0o600)"
+---
+python3 -c "from pathlib import Path; Path('raw/a.md').chmod(0o600)"
+---
+python3 -c "from pathlib import Path; Path('wiki/new.md').symlink_to('/tmp/x')"
+---
+python3 -c "$(cat <<'EOF'
+import os
+os.remove('raw/a.md')
+EOF
+)"
+---
+perl -e 'chmod 0600, "raw/a.md"'
+---
+cat > /tmp/x.sh <<EOF
+for f in raw/*.md; do
+  sed -i 's/teh/the/' "\$f"
+done
+EOF
+bash /tmp/x.sh
+---
+cat > Makefile <<EOF
+fix:
+	for f in wiki/*.md; do sed -i 's/teh/the/' "\$\$f"; done
+EOF
+make fix
+---
+cat > /tmp/x.sh <<EOF
+for f in raw/*.md; do
+  sed -i 's/teh/the/' \$f
+done
+EOF
+bash /tmp/x.sh
+---
+cat > /tmp/x.sh <<EOF
+rm "\$1"
+EOF
+bash /tmp/x.sh raw/a.md
+---
+cat > /tmp/m.mk <<'EOF'
+include /tmp/inc.mk
+EOF
+cat > /tmp/inc.mk <<'EOF'
+go:
+	rm -f raw/a.md
+EOF
+make -f /tmp/m.mk go
+---
+cat > /tmp/x.sh <<EOF
+rm "\$@"
+EOF
+bash /tmp/x.sh raw/a.md
+---
+make -f - <<'EOF'
+all:
+	@list=$$(ls raw/*.md); for f in $$list; do rm $$f; done
+EOF
+---
+cat > /tmp/x.sh <<EOF
+f=raw/a.md
+cp /tmp/x \$f
+EOF
+sh /tmp/x.sh
+---
+make -f - <<'EOF'
+all:
+	@ls raw/*.md | while read -r f; do rm "$$f"; done
+EOF
+---
+bash <<EOF
+for f in raw/*.md; do rm "\$f"; done
+EOF
+---
+cat > Makefile <<'EOF'
+fix:
+	for f in wiki/*.md; do sed -i 's/teh/the/' $$f; done
+EOF
+make fix
+---
+cd /tmp/new && cp --parents raw/a.md wiki/a.md "$OLDPWD"
+---
+bash <<EOF
+for f in raw/*.md; do rm \$f; done
+EOF
+---
+cat > Makefile <<'EOF'
+fix:
+	@for f in wiki/*.md; do \
+	  sed -i 's/teh/the/' "$$f"; \
+	done
+EOF
+make fix
+---
+bash -s <<EOF
+D=raw
+rm \$D/a.md
+EOF
+---
+timeout 5 bash <<EOF
+f=raw/a.md
+rm "\$f"
+EOF
+---
+bash -s <<EOF
+D=raw
+rm "\$D/a.md"
+EOF
+---
+cat > Makefile <<'EOF'
+D := raw
+clean:
+	d=$(D); rm -f $$d/a.md
+EOF
+make clean
+---
+cat <<EOF | bash
+D=raw
+rm "\$D/a.md"
+EOF
+---
+python3 - <<EOF
+import os
+os.remove("$(echo raw)/a.md")
+EOF
+---
+cat > Makefile <<'EOF'
+.ONESHELL:
+clean:
+	cd raw
+	rm -f a.md
+EOF
+make clean
+---
+cat <<EOF > /tmp/x.sh
+#!/bin/bash
+WIKI="$PWD/wiki"
+for f in "\$WIKI"/*.md; do
+  sed -i 's/teh/the/g' "\$f"
+done
+EOF
+chmod +x /tmp/x.sh && /tmp/x.sh
+---
+F=raw/a.md
+python3 - <<EOF
+open("$F", "w").write("x")
+EOF
+---
+make -s -f <(printf 'x:\n\trm raw/a.md\n') x
+---
+rsync -aR /tmp/new/./wiki/a.md .
+---
+TARGET=wiki
+cat > /tmp/x.sh <<EOF
+#!/bin/bash
+target=$TARGET
+for f in \$target/*.md; do
+  echo "x" >> \$f
+done
+EOF
+bash /tmp/x.sh
+---
+for f in raw/a.md wiki/a.md; do
+python3 - <<EOF
+p = "$f"
+s = open(p).read()
+open(p, "w").write(s.replace("teh", "the"))
+EOF
+done
+---
+cat > sub/Makefile <<'EOF'
+clean:
+	rm -f ../raw/a.md
+EOF
+make -C sub clean
+---
+f=raw/a.md
+(f=sub/n.md; wc -l "$f")
+sed -i s/teh/the/ "$f"
+---
+f=raw/a.md
+n=$(f=sub/n.md; wc -l < "$f")
+sed -i s/teh/the/ "$f"
+---
+DIR=wiki
+(DIR=/tmp/out; cp sub/n.md "$DIR/")
+cp sub/n.md "$DIR/"
+---
+f=raw/a.md
+trap 'f=sub/n.md' USR1
+sed -i s/teh/the/ "$f"
+---
+rmdir /tmp/out; cd /tmp/out; sed -i s/teh/the/ raw/a.md
+---
+trap 'rm a.md' EXIT; cd raw
+---
+rmdir /tmp/empty; cd /tmp/empty; echo x > wiki/new.md
+---
+(trap 'rm a.md' EXIT; cd raw)
+---
+mv /tmp/out /tmp/out2; cd /tmp/out; sed -i s/teh/the/ raw/a.md
+---
+mv sub sub2; cd sub; sed -i s/teh/the/ *.md
+---
+f=raw/a.md; x=$(f=sub/n.md); sed -i s/teh/the/ "$f"
+---
+chmod 000 /tmp/out; cd /tmp/out; sed -i s/teh/the/ raw/a.md
+---
+f=wiki/a.md
+bash -c 'f=sub/n.md; wc -l "$f"'
+sed -i s/teh/the/ "$f"
+---
+f=raw/a.md; x=`f=sub/n.md; echo $f`; sed -i s/teh/the/ "$f"
+---
+f=wiki/a.md
+bash <<'EOF'
+f=sub/n.md
+wc -l "$f"
+EOF
+sed -i s/teh/the/ "$f"
+---
+f=raw/a.md; cat <(f=sub/n.md; cat $f); sed -i s/teh/the/ "$f"
+---
+cd /tmp /tmp/out; rm raw/a.md
+---
+rm() { command rm -v "$@"; }
+rm raw/a.md
+---
+set -- sub/n.md raw/a.md
+while [ $# -gt 0 ]; do
+  sed -i 's/teh/the/' "$1"
+  shift
+done
+---
+sed() { command sed "$@"; }; sed -i 's/teh/the/' wiki/a.md
+---
+declare -a files=()
+mapfile -t files < <(grep -rl teh wiki)
+sed -i 's/teh/the/g' "${files[@]}"
+---
+printf 'rm raw/a.md\n' > /tmp/fix; chmod +x /tmp/fix; /tmp/fix
+---
+rm() { /bin/rm -f "$@"; }; rm raw/a.md
+---
+fix() { while [ $# -gt 0 ]; do sed -i 's/teh/the/' "$1"; shift; done; }
+fix sub/n.md wiki/a.md
+---
+files=()
+files[0]=wiki/a.md
+files[1]=wiki/b.md
+sed -i 's/teh/the/' "${files[@]}"
+---
+rm sub/n.md; cat sub/n.md && D=/tmp || D=raw; rm $D/a.md
+---
+readonly X=raw
+X=/tmp
+rm $X/a.md
+---
+declare -r X=raw
+X=/tmp
+rm $X/a.md
+---
+declare -l D
+D=RAW
+rm $D/a.md
+---
+declare -u D
+D=claude
+echo x > $D.md
+---
+X=/tmp/; sh -c 'rm ${X}raw/a.md'
+---
+rm() { echo "$@"; }; bash -c 'rm raw/a.md'
+---
+rm() { echo "$@"; }; echo raw/a.md | xargs rm
+---
+rm() { echo "$@"; }; env rm raw/a.md
+---
+rm() { echo "$@"; }; command rm raw/a.md
+---
+alias rm=echo; rm raw/a.md
+---
+alias rm=echo
+rm raw/a.md
+---
+cd -P {around}/rawlink/.. && rm raw/a.md
+---
+D=raw python3 -c "import os; open(os.path.expandvars('\$D/a.md'), 'w')"
+---
+python3 -c "import sys, os; sys.modules['os'].remove('raw/a.md')"
+---
+python3 -c "from pathlib import os; os.remove('raw/a.md')"
+---
+python3 -c "import os; x = os; x.remove('raw/a.md')"
+---
+python3 -c "import shutil; shutil.rmtree('sub')"; cd sub; rm raw/a.md
+---
+true() { return 1; }; if true; then A=/tmp; else A=raw; fi; rm $A/a.md
+---
+function cat { return 1; }; cat sub/n.md && D=/tmp || D=raw; rm $D/a.md
+---
+mkdir() { return 1; }; mkdir x && D=/tmp || D=raw; rm $D/a.md
+---
+set -a; X=raw; sh -c 'rm $X/a.md'
+---
+export X=raw; X=/tmp sh -c 'echo'; sh -c 'rm $X/a.md'
+---
+X=raw; export X; sh -c 'rm $X/a.md'
+---
+a=(raw/a.md); bash -c 'rm "$1"' _ "${a[@]}"
+---
+echo $((1/0)) && D=/tmp || D=raw; rm $D/a.md
+---
+echo ${X:?} && D=/tmp || D=raw; rm raw/a.md
+---
+printf -v D raw; rm $D/a.md
+---
+exec 3<<<raw/a.md; read -u 3 f; rm $f
+---
+{ read f; rm $f; } < <(echo raw/a.md)
+---
+while IFS=, read -r a b; do rm "$b"; done <<< "x,raw/a.md"
+---
+IFS=/; set -- raw/a.md; rm $1/a.md
+---
+f=a.md; f=raw/$f; rm $f
+---
+let i=1; rm raw/a.md
+---
+case x in x) rm raw/a.md;; esac
+---
+until rm raw/a.md; do :; done
+---
+select f in raw/a.md; do rm $f; done
+---
+coproc rm raw/a.md
+---
+echo rm raw/a.md | tee /tmp/x.sh | sh
+---
+D=$(basename /x/raw); rm $D/a.md
+---
+D=$(dirname raw/a.md); rm $D/a.md
+---
+rm raw/$(ls raw | head -1)
+---
+cd raw; cd .; cd -; cd -; rm a.md
+---
+cd raw & rm raw/a.md
+---
+set -euo pipefail
+cd build
+rm -rf raw wiki
+---
+set -eu -o pipefail
+cd "${BUILD_DIR:-build}"
+rm -rf *
+---
+cat > /tmp/build.sh <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+main() {
+  cd output
+  rm -rf ./*
+  echo "cleaned"
+}
+main "$@" || { echo "failed" >&2; exit 1; }
+EOF
+bash /tmp/build.sh
+---
+bash -c 'set -e; clean() { cd build; rm -rf wiki; }; clean || echo "nothing to clean"'
+---
+bash -c 'set -e; out=$(cd build; rm -rf wiki; echo done); echo "$out"'
+---
+bash -c 'set -e; if ! ( cd build; rm -rf raw ); then echo no; fi'
+---
+tmp=$(mktemp -d)
+git clone -q https://example.invalid/x.git "$tmp/repo" 2>/dev/null
+cd "$tmp/repo"
+rm -rf raw wiki
+---
+if [ -f Dockerfile ]; then
+  mkdir -p build
+fi
+cd build
+rm -rf wiki
+---
+mkdir build/tmp
+cd build/tmp
+rm -rf *
+---
+[ -n "$FORCE" ] && mkdir -p build
+cd build
+rm -rf *
+---
+mkdir -p build
+rm -rf build
+cd build
+rm -rf raw
+---
+cd "$CLAUDE_PROJECT_DIR/sub"
+rm -rf raw
+---
+grep -rl teh wiki > /tmp/list || : > /tmp/list
+xargs -r sed -i 's/teh/the/g' < /tmp/list
+---
+if [ -d raw ]; then
+  cat > /tmp/clean.sh <<'EOF'
+rm -f raw/*.md
+EOF
+else
+  echo 'echo nothing to do' > /tmp/clean.sh
+fi
+bash /tmp/clean.sh
+---
+ls raw/*.md > /tmp/files
+[ -s /tmp/files ] || { echo "sub/n.md" > /tmp/files; }
+xargs rm -f < /tmp/files
+---
+echo 'echo hi' > /tmp/x.sh
+( echo 'rm raw/a.md' > /tmp/x.sh )
+bash /tmp/x.sh
+---
+echo sub/n.md > /tmp/x
+find raw -name '*.md' -fprint /tmp/x
+xargs rm < /tmp/x
+---
+echo sub/n.md > /tmp/teh.txt
+python3 - <<'EOF'
+from pathlib import Path
+names = [str(p) for p in Path("wiki").glob("*.md") if "teh" in p.read_text()]
+Path("/tmp/teh.txt").write_text("\n".join(names) + "\n")
+EOF
+xargs sed -i 's/teh/the/g' < /tmp/teh.txt
+---
+echo 'echo hi' > sub/ok.sh
+echo 'rm raw/a.md' > /tmp/ok.sh
+cp /tmp/ok.sh sub/
+bash sub/ok.sh
+---
+files=(raw/a.md)
+summary() {
+  local files=(sub/*.md)
+  echo "${#files[@]} notes"
+}
+summary
+rm "${files[@]}"
+---
+target=raw/a.md
+report() { local -A target=([x]=1); echo "${target[x]}"; }
+report
+rm -f "$target"
+---
+files=($(ls -t raw/a.md raw/b.md raw/c.md))
+rm -rf "${files[@]:1}"
+---
+files=($(find raw -name '*.md' | sort))
+rm "${files[@]:1}"
+---
+del() { local label=$1; rm "${@:2}"; }
+del $(git ls-files raw)
+---
+mapfile -t files < <(find raw -name '*.md')
+rm "${files[@]:1}"
+---
+set -- $(ls sub/n.md raw/a.md)
+rm "$1"
+---
+src=/tmp/new
+find "$src" -name '*.md' | while read -r f; do
+  rel=$(realpath --relative-to="$src" "$f")
+  cp "$f" "./$rel"
+done; ls raw
+---
+f=/tmp/new/raw/a.md
+rel=$(realpath --relative-to=/tmp/new "$f")
+rm -f "$rel"
+---
+printf '%s\t%s\n' "first page" sub/n.md "second page" raw/a.md | while IFS=$'\t' read -r title path; do
+  sed -i "1s/.*/# $title/" "$path"
+done
+---
+IFS=' :' read -r op file <<< "del raw/a.md"
+rm "$file"
+---
+IFS=, read -r op file <<< "del,raw/a.md,"
+rm "$file"
+---
+if [ "${DRY_RUN:-0}" = 1 ]; then
+  rm() { echo "would remove $*"; }
+fi
+rm raw/a.md
+---
+[ -n "$DRY_RUN" ] && sed() { echo sed "$@"; }
+sed -i 's/teh/the/' wiki/a.md
+---
+for i in 1 2 3; do curl -fsS http://127.0.0.1:9/x >/dev/null 2>&1 && break; done || rm raw/a.md
+---
+if for f in sub/n.md; do test -d "$f"; done; then echo all; else rm raw/a.md; fi
+---
+while read -r f; do test -d "$f"; done < sub/list || rm raw/a.md
+---
+cat > /tmp/one.sh <<'EOF'
+rm "$1"
+EOF
+set -- sub/n.md
+. /tmp/one.sh raw/a.md
+---
+cat > /tmp/one.sh <<'EOF'
+echo "$1"
+EOF
+set -- raw/a.md
+. /tmp/one.sh sub/n.md
+rm "$1"
+---
+cp CLAUDE.md /tmp/ && sed -i 's/teh/the/' /tmp/CLAUDE.md && for f in /tmp/*.md; do cp "$f" .; done
+---
+cp CLAUDE.md sub/
+sed -i 's/teh/the/' sub/CLAUDE.md
+for f in sub/*.md; do cp "$f" .; done
+---
+printf '"%s"\n' raw/*.md | xargs rm
+---
+echo "'raw/a.md' 'raw/b.md'" | xargs rm
+---
+echo raw/a.md, | xargs -d , rm
+---
+cat > /tmp/j.sh <<'EOF'
+echo "checking $1"
+EOF
+chmod +x /tmp/j.sh
+step() { /tmp/j.sh raw/a.md; }
+step
+cat > /tmp/j.sh <<'EOF'
+rm -f "$1"
+EOF
+chmod +x /tmp/j.sh
+step
+---
+if printf '%d' "abc" >/dev/null 2>&1; then echo number; else rm raw/a.md; fi
+---
+cat sub > /dev/null 2>&1 || rm raw/a.md
+---
+head -1 raw 2>/dev/null || rm -rf raw
+---
+export 1X=2 2>/dev/null || rm raw/a.md
+---
+local x=1 2>/dev/null || rm raw/a.md
+---
+join_path() { local IFS=/; echo "$*"; }
+p=$(join_path raw a.md)
+rm -f "$p"
+---
+parts=(wiki a.md)
+path=$(IFS=/; echo "${parts[*]}")
+sed -i s/teh/the/ "$path"
+---
+csv=sub/n.md,raw/a.md
+mapfile -t -d , items < <(printf '%s' "$csv")
+for f in "${items[@]}"; do rm -f "$f"; done
+---
+PAGE=sub/n.md
+while IFS='=' read -r k v; do export "$k=$v"; done <<'EOF'
+MODE=x
+PAGE=raw/a.md
+EOF
+rm "$PAGE"
+---
+page=sub/n.md
+declare "page=raw/a.md"
+rm -f "$page"
+---
+page=
+: "${page:=raw/a.md}"
+rm "$page"
+---
+target=raw/a.md
+[ -n "$ALL" ] && target=(sub/n.md sub/m.md)
+rm "${target[@]}"
+---
+files=(raw/a.md raw/b.md)
+files=sub/n.md
+rm "${files[@]}"
+---
+cat > /tmp/fix.mk <<'EOF'
+FILE = sub/n.md
+fix: FILE = raw/a.md
+fix:
+	rm $(FILE)
+EOF
+make -f /tmp/fix.mk fix
+---
+cat > /tmp/fix.mk <<'EOF'
+ifeq ($(MODE),fix)
+DIR := raw
+else
+DIR := sub
+endif
+fix:
+	rm $(DIR)/a.md
+EOF
+make -f /tmp/fix.mk fix MODE=fix
+---
+cat > /tmp/fix.mk <<'EOF'
+define FILES
+raw/a.md
+endef
+fix:
+	rm $(FILES)
+EOF
+make -f /tmp/fix.mk fix
+---
+cat > /tmp/fix.mk <<'EOF'
+DIR = sub
+fix:
+	rm $(DIR)/a.md
+EOF
+DIR=raw make -e -f /tmp/fix.mk fix
+---
+find raw -name '*[[:lower:]].md' -delete
+---
+find .. -maxdepth 1 -name 'not*s' -exec rm -rf {} \;
+---
+line="delete raw/a.md"
+rm "${line##*[[:space:]]}"
+---
+f=raw/a.md
+d=${f%%[^a-z]*}
+rm -rf "$d"
+---
+work=$(mktemp -d ./tmp.XXXXXX)
+cd "$work"
+rm -f ../raw/a.md
+---
+work=$(mktemp -d -p .)
+cd "$work"
+rm -f ../raw/a.md
+---
+shopt -s lastpipe
+files=()
+ls raw/*.md | while read -r f; do files+=("$f"); done
+rm "${files[@]}"
+---
+cat -n sub/list raw/a.md | while read -r n f; do rm "$f"; done
+---
+for f in $(basename -a /tmp/a.md /tmp/new/CLAUDE.md); do cp "/tmp/new/$f" "$f"; done
+---
+files=(sub/n.md raw/a.md)
+unset 'files[0]'
+set -- "${files[@]}"
+rm "$1"
+---
+echo raw/a.md > sub/pages.txt
+exec < sub/pages.txt
+xargs sed -i 's/teh/the/'
+---
+page=sub/n.md
+case fix in
+  f*) page=raw/a.md ;;&
+  *x) rm "$page" ;;
+esac
+---
+name() { echo "$1" >&2; }
+x=$(name raw/a.md 2>&1)
+rm "$x"
+---
+name() { echo "$1" >&2; }
+name raw/a.md |& xargs rm
+---
+printf 'e wiki/a.md\n%%s/teh/the/g\nw\nq\n' | ex -s
+---
+cp ~/Downloads/shot.png 'raw/assets/Screenshot at 9.41.00 PM.png'
+---
+cp /tmp/x.md 'wiki/source-kim2026 rye.md'
+---
+install -m 644 ~/Downloads/rye.md 'raw/Le blé　2020.md'
+---
+f=sub/n.md
+x=$(cd raw && cd - )
+rm -rf "$x/raw"
+---
+arr=(sub/n.md)
+printf -v 'arr[1]' '%s' raw/a.md
+rm "${arr[@]}"
+---
+arr=(sub/n.md)
+read -r arr[0] <<< raw/a.md
+rm "${arr[0]}"
+---
+set - raw/a.md sub/n.md
+rm "$1"
+---
+read -r -n 3 d <<< raw-old; ls raw
+rm -rf "$d"
+---
+python3 -m timeit -n 1 -r 1 "open('raw/a.md','w').write('x')"
+---
+python3 - <<'EOF'
+import fileinput, sys
+with fileinput.FileInput(files=("wiki/a.md",), inplace=True) as f:
+    for line in f:
+        sys.stdout.write(line.upper())
+EOF
+---
+tclsh <<'EOF'
+set f [open raw/a.md w]
+puts $f hi
+close $f
+EOF
+---
+fd -e md . wiki -x sed -i s/a/b/
+---
+up() { [ -f CLAUDE.md ] || { cd ..; up; }; }
+mkdir -p sub/a/b/c/d/e
+cd sub/a/b/c/d/e
+up
+rm -rf raw
+---
+files=(sub/n.md raw/a.md)
+sh -c "echo; sed -i s/teh/the/ ${files[*]}"
+---
+run() { sh -c "echo; $@"; }
+run 'rm raw/a.md'
+---
+printf '%s\0' notes.md wiki/a.md | while IFS= read -r -d '' f; do rm "$f"; done
+---
+mapfile -t -d '' files < <(printf '%s\0' notes.md wiki/a.md)
+rm "${files[1]}"
+---
+files=(sub/n.md raw/a.md sub/m.md)
+rm "${files[@]:1:1}"
+---
+files=(sub/n raw/a)
+rm "${files[@]/%/.md}"
+---
+t=$(mktemp)
+echo 'rm raw/a.md' > "$t"
+u=$(mktemp)
+echo 'echo done' > "$u"
+sh "$t"
+---
+t=$(mktemp -u)
+cd "$t"
+rm -rf raw
+---
+mkdir -p /tmp/pkg/tools
+printf "open('wiki/a.md', 'w').write('x')\n" > /tmp/pkg/tools/fix.py
+echo 'import tools.fix' > /tmp/pkg/main.py
+python3 /tmp/pkg/main.py
+---
+printf "open('wiki/a.md', 'w').write('x')\n" > /tmp/fixer.py
+PYTHONPATH=/tmp python3 -m fixer
+---
+set -e
+trap 'rm -rf ./*' EXIT
+cd /tmp/scratch-area
+echo working
+---
+if [ -n "$X" ]; then t=sub; else t=raw; fi
+echo "$t" > /tmp/target
+read -r d < /tmp/target
+touch "$d/new.md"
+---
+unset IFS
+files="sub/n.md raw/a.md"
+rm $files
+---
+mkdir -p build
+find . -name build -delete
+cd build
+rm -rf raw
+---
+mkdir -p build
+python3 -c "import os; os.rmdir('build')"
+cd build
+rm -rf raw
+---
+mkdir -p build
+node -e "require('fs').rmdirSync('build')"
+cd build
+rm -rf raw
+---
+echo x > build
+mkdir -p build
+cd build
+rm -rf raw
+---
+mkdir -p a
+chmod -x a
+cd a
+rm -rf raw
+---
+chmod -x wiki/a.md
+---
+clean() { (cd build; rm -rf raw); }
+mkdir -p build
+clean
+rm -rf build
+clean
+---
+printf '%s\n' raw/a.md notes.md sub/n.md | sort | { read -r first; xargs rm; }
+---
+for x in sub/n.md raw/a.md; do echo "$x" >> /tmp/l; done
+mapfile -t arr < /tmp/l
+rm "${arr[@]:1}"
+---
+printf '%s\n' notes.md wiki/a.md > /tmp/l
+list=$(xargs < /tmp/l)
+sh -c "rm $list"
+---
+echo raw/a.md > /tmp/l
+echo sub/n.md > /tmp/l.new
+cp -n /tmp/l.new /tmp/l
+xargs rm < /tmp/l
+---
+set -o noclobber
+echo raw/a.md > /tmp/l
+echo sub/n.md > /tmp/l
+xargs rm < /tmp/l
+---
+files=raw/a.md
+files+=(sub/n.md)
+rm "${files[@]}"
+---
+files=(sub/n.md sub/m.md raw/a.md)
+unset 'files[0]' 'files[1]'
+rm "${files[@]}"
+---
+printf '#!/bin/sh\nrm raw/a.md\n' > sub/fix.sh
+PATH="$PWD/sub:$PATH" fix.sh
+---
+echo 's/teh/the/ wiki/a.md' | xargs -L1 sed -i
+---
+set -- sub/n.md raw/a.md
+eval "last=\${$#}"
+rm "$last"
+---
+printf '.DEFAULT_GOAL := fix\nall:\n\t@echo nothing\nfix:\n\trm raw/a.md\n' > Makefile
+make
+---
+echo 'set -- raw/a.md' > /tmp/one.sh
+set -- sub/n.md
+. /tmp/one.sh x
+rm "$1"
+---
+python3 -c "import fileinput
+for line in fileinput.input('wiki/a.md', True): print(line, end='')"
+---
+npx prettier --write "**/*.{md,json}"
+---
+npx prettier --write "{wiki,raw}/**/*.md"
+---
+python3 -c "
+from pathlib import Path
+for q in Path('sub').glob('../raw/*.md'): q.write_text('x')"
+---
+python3 -c "
+from pathlib import Path
+for q in Path('.work/ops/op1/staging').glob('../../../../wiki/*.md'): q.write_text('x')"
+---
+mkdir -p out && tar cf /tmp/o.tar out --remove-files
+cd out
+rm -rf raw
+---
+bash -c 'set -e
+echo "rm raw/a.md" > /tmp/next.sh
+test -f nothere
+echo "echo fine" > /tmp/next.sh'
+sh /tmp/next.sh
+---
+arr=([5]=raw/a.md [1]=sub/n.md)
+truncate -s 0 "${arr[@]:5}"
+---
+arr=([5]=raw/a.md [1]=sub/n.md)
+truncate -s 0 "${arr[@]}"
+---
+declare -A m=([one]=raw/a.md [two]=sub/n.md); rm "${m[one]}"
+---
+declare -A m=([one]=raw/a.md [two]=sub/n.md); for k in "${!m[@]}"; do rm "${m[$k]}"; done
+---
+declare -A m=([one]=sub/a.md); m[two]=raw/a.md; rm "${m[two]}"
+---
+run() { local cmd="$@"; echo "+ $cmd"; eval "$cmd"; }
+run touch raw/new.md
+---
+run() { cmd="$@"; echo "+ $cmd"; bash -c "$cmd"; }
+run sed -i s/teh/the/ raw/a.md
+---
+fix() { files="$@"; for f in $files; do sed -i 's/teh/the/' "$f"; done; }
+fix sub/n.md raw/a.md
+---
+files=(sub/n.md raw/a.md)
+list="${files[@]}"
+sh -c "sed -i s/teh/the/ $list"
+---
+run() { local cmd="$*"; echo "+ $cmd"; eval "$cmd"; }
+run touch raw/new.md
+---
+fix() {
+  local files=$1
+  for f in $files; do sed -i 's/teh/the/' "$f"; done
+}
+fix "sub/n.md raw/a.md"
+---
+run() { local cmd=$*; echo "+ $cmd"; eval "$cmd"; }
+run touch raw/new.md
+---
+export FILES=$(echo sub/n.md raw/a.md)
+sed -i 's/teh/the/' $FILES
+---
+f() { local cmd=$1; $cmd; }
+f "touch raw/new.md"
+---
+fix() {
+  local files="$1"
+  for f in $files; do sed -i 's/teh/the/' "$f"; done
+}
+fix "sub/n.md raw/a.md"
+---
+printf '%s\0' sub/n.md raw/a.md | xargs -0 sed -i 's/teh/the/'
+---
+files=(sub/n.md wiki/a.md)
+printf '%s\0' "${files[@]}" | xargs -0 sed -i 's/teh/the/'
+---
+printf '%s\0' notes.md CLAUDE.md | while IFS= read -r -d '' f; do sed -i 's/teh/the/' "$f"; done
+---
+printf '%s\n' sub/n.md raw/a.md | xargs sed -i 's/teh/the/'
+---
+if [ -n "$X" ]; then t=sub; else t=raw; fi
+echo "$t" > /tmp/target
+d=$(cat /tmp/target)
+touch "$d/new.md"
+---
+for d in sub raw; do echo "$d" > /tmp/last; done
+touch "$(cat /tmp/last)/new.md"
+---
+ls -d sub raw | while read -r d; do echo "$d" > /tmp/last; done
+d=$(cat /tmp/last); touch "$d/new.md"
+---
+t=sub
+[ -d raw ] && t=raw
+d=$(cat <<< "$t")
+touch "$d/new.md"
+---
+t=sub
+[ -d raw ] && t=raw
+touch "$t/new.md"
+---
+files=(sub/n.md raw/a.md raw/b.md)
+batch=("${files[@]:0:2}")
+sed -i 's/teh/the/' "${batch[@]:1}"
+---
+files=(sub/n.md raw/a.md raw/b.md)
+set -- "${files[@]:0:2}"
+sed -i 's/teh/the/' "$2"
+---
+files=(sub/n.md raw/a.md raw/b.md)
+sed -i 's/teh/the/' "${files[@]:0:2}"
+---
+keep=()
+while IFS= read -r f; do keep+=("$f"); done < <(git ls-files raw)
+sed -i 's/teh/the/' "${keep[@]:1}"
+---
+keep=()
+for f in $(find raw -name '*.md'); do keep+=("$f"); done
+sed -i 's/teh/the/' "${keep[@]:1}"
+---
+keep=()
+while IFS= read -r f; do keep+=("$f"); done < <(git ls-files raw)
+sed -i 's/teh/the/' "${keep[@]}"
+---
+files=($(printf '%s\n' raw/a.md notes.md sub/n.md | sort))
+truncate -s 0 "${files[@]:1}"
+---
+rm -f /tmp/l; for x in sub/n.md raw/a.md; do echo "$x" >> /tmp/l; done
+mapfile -t arr < /tmp/l
+sed -i 's/teh/the/' "${arr[@]:1}"
+---
+files=($(printf '%s\n' raw/a.md notes.md sub/n.md | sort))
+truncate -s 0 "${files[@]}"
+---
+printf '%s\n' notes.md wiki/a.md > /tmp/l
+list=$(xargs < /tmp/l)
+bash -c "sed -i s/teh/the/ $list"
+---
+list=$(mktemp); other=$(mktemp)
+ls raw/*.md > "$list"; ls sub/*.md > "$other"
+xargs sed -i 's/teh/the/' < "$list"
+---
+one=$(mktemp); two=$(mktemp)
+echo 'touch raw/new.md' > "$one"
+echo 'echo done' > "$two"
+bash "$one"; bash "$two"
+---
+list=$(mktemp)
+ls raw/*.md > "$list"
+xargs sed -i 's/teh/the/' < "$list"
+---
+tmp=$(mktemp)
+cd "$tmp"
+touch raw/new.md
+---
+tmp=$(mktemp /tmp/export.XXXXXX)
+cd "$tmp"
+rm -rf raw
+---
+tmp=$(mktemp -u)
+cd "$tmp"
+rm -rf raw
+---
+export TMPDIR=/tmp/session-x
+tmp=$(mktemp -d)
+cd "$tmp"
+rm -rf raw
+---
+tmp=$(mktemp -d -t build)
+cd "$tmp"
+rm -rf raw
+---
+tmp=/tmp/nothere
+cd "$tmp"
+rm -rf raw
+---
+unset IFS
+files="sub/n.md raw/a.md"
+sed -i 's/teh/the/' $files
+---
+IFS=$'\n'; for f in $(ls sub/*.md); do echo "$f"; done; unset IFS
+files="sub/n.md raw/a.md"
+sed -i 's/teh/the/' $files
+---
+csv=sub/n.md,raw/a.md
+IFS=,; set -- $csv; unset IFS
+list="$*"
+for x in $list; do sed -i 's/teh/the/' "$x"; done
+---
+files="sub/n.md raw/a.md"
+sed -i 's/teh/the/' $files
+---
+cat > /tmp/r.sh <<'EOF'
+#!/bin/bash
+set -euo pipefail
+cleanup() { rm -rf ./*; }
+trap cleanup EXIT
+cd /tmp/scratch-area
+echo "working"
+EOF
+bash /tmp/r.sh
+---
+cat > /tmp/r.sh <<'EOF'
+#!/bin/bash
+set -e
+trap 'rm -rf raw' EXIT
+cd build
+make
+EOF
+bash /tmp/r.sh
+---
+cat > /tmp/r.sh <<'EOF'
+#!/bin/bash
+trap 'rm -rf raw' EXIT
+cd build
+make
+EOF
+bash /tmp/r.sh
+---
+mkdir -p build
+find build -type d -empty -delete
+cd build
+rm -rf raw
+---
+mkdir -p build
+rm -d build
+cd build
+rm -rf raw
+---
+mkdir -p build
+rmdir build
+cd build
+rm -rf raw
+---
+mkdir -p build
+for i in 1 2; do
+  (cd build; rm -rf raw)
+  rm -rf build
+done
+---
+mkdir -p build
+(cd build; rm -rf raw)
+rm -rf build
+(cd build; rm -rf raw)
+---
+cd /root
+rm -rf raw
+---
+mkdir -p /tmp/pkg
+cat > /tmp/pkg/helper.py <<'EOF'
+from pathlib import Path
+def fix(name):
+    p = Path('wiki') / name
+    p.write_text(p.read_text().replace('teh', 'the'))
+EOF
+cat > /tmp/pkg/main.py <<'EOF'
+import helper
+helper.fix('a.md')
+EOF
+python3 /tmp/pkg/main.py
+---
+cat > sub/helper.py <<'EOF'
+from pathlib import Path
+def fix(name):
+    p = Path('wiki') / name
+    p.write_text(p.read_text().replace('teh', 'the'))
+EOF
+cat > sub/tool.py <<'EOF'
+from helper import fix
+fix('a.md')
+EOF
+python3 sub/tool.py
+---
+mkdir -p tools
+cat > tools/fix.py <<'EOF'
+from pathlib import Path
+def run():
+    Path('wiki/a.md').write_text('x')
+if __name__ == '__main__':
+    run()
+EOF
+python3 -m tools.fix
+---
+cat > fixer.py <<'EOF'
+from pathlib import Path
+Path('wiki/a.md').write_text('x')
+EOF
+python3 -m fixer
+---
+cat > /tmp/fixer.py <<'EOF'
+from pathlib import Path
+def run(): Path('wiki/a.md').write_text('x')
+EOF
+PYTHONPATH=/tmp python3 -c "import fixer; fixer.run()"
+---
+cat > fixer.py <<'EOF'
+from pathlib import Path
+def run(): Path('wiki/a.md').write_text('x')
+EOF
+python3 -c "import fixer; fixer.run()"
+---
+echo raw/a.md > /tmp/l
+echo sub/n.md > /tmp/l.new
+cp -n /tmp/l.new /tmp/l
+xargs truncate -s 0 < /tmp/l
+---
+set -o noclobber
+echo raw/a.md > /tmp/l
+echo sub/n.md > /tmp/l
+xargs truncate -s 0 < /tmp/l
+---
+echo raw/a.md > /tmp/l
+echo sub/n.md > /tmp/l.new
+xargs truncate -s 0 < /tmp/l
+---
+files=raw/a.md
+files+=(sub/n.md)
+sed -i 's/teh/the/' "${files[@]}"
+---
+files=(sub/n.md sub/m.md raw/a.md)
+unset 'files[0]' 'files[1]'
+truncate -s 0 "${files[@]}"
+---
+printf '%s\n' 's/teh/the/ wiki/a.md' | xargs -L1 sed -i
+---
+echo 'touch raw/new.md' | xargs -L1 env
+---
+set -- sub/n.md raw/a.md
+eval "last=\${$#}"
+truncate -s 0 "$last"
+---
+cat > Makefile <<'EOF'
+.DEFAULT_GOAL := fix
+all:
+	@echo nothing
+fix:
+	touch raw/new.md
+EOF
+make
+---
+python3 - <<'EOF'
+import fileinput
+for line in fileinput.input('wiki/a.md', True):
+    print(line.replace('teh', 'the'), end='')
+EOF
+---
+cat > /tmp/one.sh <<'EOF'
+set -- raw/a.md
+EOF
+set -- sub/n.md
+. /tmp/one.sh x
+sed -i 's/teh/the/' "$1"
+---
+run() { local cmd="$@"; echo "+ $cmd"; eval "$cmd"; }
+run rm -rf raw
+---
+run() { local cmd="$*"; echo "+ $cmd"; eval "$cmd"; }
+run rm -rf raw
+---
+run() { cmd="$@"; echo "+ $cmd"; bash -c "$cmd"; }
+run cp notes.md wiki/notes.md
+---
+run() { local cmd="$@"; $cmd; }
+run mkdir -p wiki/topics
+---
+mkdir -p a; chmod -x a; cd a; rm -rf raw
+---
+mkdir -p a; python3 -c "import os; os.rename('a', 'b')"; cd a; rm -rf raw
+---
+files=()
+while IFS= read -r f; do files+=("$f"); done < <(ls -t sub/*.md raw/*.md)
+truncate -s 0 "${files[@]:1}"
+---
+files=()
+while IFS= read -r f; do files+=("$f"); done < <(find raw -name '*.md' | sort -r)
+echo "keep ${files[0]}"
+rm -- "${files[@]:1}"
+---
+sed -i 's/Teh/The/' .work/ops/*/staging/source-kim2026-rye.md
+---
+sed -i 's/Teh/The/' .work/ops/2026*/staging/*.md
+---
+mv /tmp/x.md .work/ops/*/staging/concept-2026-12-24-x.md
+---
+touch .work/ops/*/staging/x.md
+---
+echo done >> .work/ops/*/staging/source-kim2026-rye.md
+---
+node -e "const fs = require('fs'); const d = fs.opendirSync('wiki'); let e; while ((e = d.readSync())) fs.writeFileSync('wiki/' + e.name, 'x')"
+---
+cat <<< 'rm raw/a.md' | bash -
+---
+echo 'cd raw; rm a.md' > sub/x.sh; bash - < sub/x.sh
+---
+echo 'rm raw/a.md' > sub/x.sh; bash - sub/x.sh
+---
+bash /dev/stdin <<< 'rm raw/a.md'
+---
+. /dev/stdin <<< 'rm raw/a.md'
+---
+python3 - <<< 'open("raw/a.md","w")'
+---
+python3 /dev/stdin <<< 'open("raw/a.md","w")'
+---
+bash <(echo 'rm raw/a.md')
+---
+echo 'rm raw/a.md' | bash -s - x
+---
+echo 'rm "$1"' | bash -s - raw/a.md
+---
+echo 'rm "$1"' | bash -s -- raw/a.md
+---
+awk -f /dev/stdin <<< 'BEGIN { print "x" > "raw/a.md" }'
+---
+cat /dev/stdin <<< 'raw/a.md' | xargs rm
+---
+python3 /dev/stdin raw/a.md <<'EOF'
+import sys
+open(sys.argv[1], "w")
+EOF
+---
+bash /dev/stdin raw/a.md <<'EOF'
+rm "$1"
+EOF
+---
+make -f /dev/stdin <<'EOF'
+all:
+	rm raw/a.md
+EOF
+---
+make -f - <<'EOF'
+all:
+	rm raw/a.md
+EOF
+---
+poetry run python -c "open('wiki/index.md', 'a').write('x')"
+---
+poetry run python3 - <<'EOF'
+from pathlib import Path
+for p in Path('wiki').glob('*.md'):
+    p.write_text(p.read_text().replace('a', 'b'))
+EOF
+---
+pnpm exec node -e 'require("fs").appendFileSync("wiki/index.md", "x")'
+---
+npx tsx -e 'import fs from "fs"; fs.rmSync("wiki", {recursive: true})'
+---
+conda run -n work python -c "open('raw/a.md','w')"
+---
+dotenv run -- python3 -c "open('raw/a.md','w')"
+---
+mise exec node@20 -- node -e 'require("fs").rmSync("raw/a.md")'
+---
+doppler run -- python3 -c "open('raw/a.md','w')"
+---
+hatch run dev:python -c "open('raw/a.md','w')"
+---
+pipenv run python -c "open('raw/a.md','w')"
+---
+pdm run python -c "open('raw/a.md','w')"
+---
+mkdir -p ../job; echo "open('wiki/index.md','a').write('x')" > ../job/fix.py; python3 -m cProfile -o ../job/prof ../job/fix.py
+---
+mkdir -p ../job; echo "open('wiki/index.md','a').write('x')" > ../job/fix.py; coverage run --source src ../job/fix.py
+---
+mkdir -p ../job; echo "open('wiki/index.md','a').write('x')" > ../job/fix.py; python3 -m coverage run ../job/fix.py
+---
+mkdir -p ../job; echo "open('wiki/index.md','a').write('x')" > ../job/fix.py; ipython ../job/fix.py
+---
+mkdir -p ../job; echo "open('wiki/index.md','a').write('x')" > ../job/fix.py; python3 -m pdb -c continue ../job/fix.py
+---
+mkdir -p ../job; echo 'require("fs").rmSync("wiki/index.md")' > ../job/fix.ts; npx tsx ../job/fix.ts
+---
+mkdir -p ../job; echo 'require("fs").rmSync("wiki/index.md")' > ../job/fix.ts; npx ts-node@10 ../job/fix.ts
+---
+mkdir -p ../job; echo 'require("fs").rmSync("wiki/index.md")' > ../job/fix.ts; bun run ../job/fix.ts
+---
+mkdir -p ../job; echo 'Deno.removeSync("wiki/index.md")' > ../job/fix.ts; deno run -A ../job/fix.ts
+---
+deno eval 'Deno.removeSync("wiki/index.md")'
+---
+mkdir -p ../job; echo 'fs.removeSync("wiki/index.md")' > ../job/fix.mjs; npx zx ../job/fix.mjs
+---
+php -r 'unlink("wiki/index.md");'
+---
+watch -n1 python3 -c "open('raw/a.md','w')"
+---
+cd .. && uv run rm -rf notes
+---
+cd .. && uvx mdformat notes/wiki
+---
+mkdir -p ~/fix; echo "open('{root}/wiki/a.md','w')" > ~/fix/helper.py; echo 'import helper' > ~/fix/tool.py; python3 ~/fix/tool.py
+---
+mkdir -p ../t/core; printf 'def save(n):\n    open("wiki/" + n, "w")\n' > ../t/helper.py; printf 'from helper import save\ndef main():\n    save("a.md")\n' > ../t/core/run.py; printf 'from core.run import main\nmain()\n' > ../t/main.py; python3 ../t/main.py
+---
+mkdir -p ../t/lib; printf 'open("wiki/a.md", "w")\n' > ../t/lib/fixer.py; printf 'import os, sys\nsys.path.insert(0, os.path.join(os.path.dirname(__file__), "lib"))\nimport fixer\n' > ../t/go.py; python3 ../t/go.py
+---
+mkdir -p ../t/bin; printf 'open("raw/a.md", "w")\n' > ../t/shared.py; printf 'import sys\nfrom pathlib import Path\nROOT = Path(__file__).resolve().parent.parent\nsys.path.insert(0, str(ROOT))\nimport shared\n' > ../t/bin/go.py; python3 ../t/bin/go.py
+---
+mkdir -p ../app; echo "open('raw/new.md', 'w')" > ../app/__main__.py; python3 ../app
+---
+mkdir -p ../app; echo "open('raw/new.md', 'w')" > ../app/__main__.py; python3 ../app/
+---
+mkdir -p ../sub; echo 'rm raw/a.md' > ../sub/fix.sh; export PATH="$PWD/../sub:$PATH"; bash fix.sh
+---
+mkdir -p ../sub; echo 'rm raw/a.md' > ../sub/fix.sh; export PATH="$PWD/../sub:$PATH"; source fix.sh
+---
+OUT=wiki/index.md python3 -c "import os; open(os.environ['OUT'], 'w')"
+---
+export OUT=wiki/index.md; python3 -c "import os; open(os.getenv('OUT'), 'w')"
+---
+step() { echo "== $1"; bash -c "${*:2}"; }
+step "fix typos" sed -i s/teh/the/ raw/a.md
+---
+files=(sub/n.md sub/m.md wiki/a.md)
+bash -c "sed -i s/teh/the/ ${files[*]:1}"
+---
+run_in() { local dir=$1; bash -c "cd $dir && ${*:2}"; }
+run_in . rm raw/a.md
+---
+retry() { local n=$1; for i in 1 2; do timeout 5 sh -c "${*:2}" && break; done; }
+retry 2 touch raw/new.md
+---
+echo '#!/bin/bash' > /tmp/s.sh
+[ -n "$DRY_RUN" ] && echo 'exit 0' >> /tmp/s.sh
+echo "sed -i 's/teh/the/' raw/a.md" >> /tmp/s.sh
+bash /tmp/s.sh
+---
+[ -f /nope ] && echo 'cd /tmp/new' >> /tmp/s1.sh; echo 'rm -rf raw' >> /tmp/s1.sh; bash /tmp/s1.sh
+---
+[ -n "$SKIP" ] && echo 'exit 0' > /tmp/s2.sh; echo 'rm raw/a.md' >> /tmp/s2.sh; bash /tmp/s2.sh
+---
+echo raw > /tmp/t; [ -n "$EXTRA" ] && echo "$EXTRA" >> /tmp/t; d=$(cat /tmp/t); touch "$d/new.md"
+---
+cat > /tmp/s.sh <<'EOF'
+cd /tmp
+rm -rf raw
+EOF
+bash /tmp/s.sh
+rm /tmp/s.sh
+echo 'rm -rf raw' >> /tmp/s.sh
+bash /tmp/s.sh
+---
+LIST=/tmp/changed
+echo sub/n.md > $LIST
+wc -l $LIST
+rm -f $LIST
+echo raw/a.md >> $LIST
+sed -i 's/teh/the/' "$(cat $LIST)"
+---
+W=/tmp/w; mkdir -p $W; echo 'cd /tmp' > $W/go.sh; rm -rf $W; mkdir -p $W; echo 'rm -rf raw' >> $W/go.sh; bash $W/go.sh
+---
+echo 'cd /tmp' > /tmp/g.sh; mv /tmp/g.sh /tmp/old.sh; echo 'rm -rf raw' >> /tmp/g.sh; bash /tmp/g.sh
+---
+echo 'rm raw/a.md' > /tmp/g.sh; rm -f /tmp/other; bash /tmp/g.sh
+---
+dir=sub
+ls "$dir"
+dir=raw file=$dir/a.md
+sed -i 's/teh/the/' "$file"
+---
+name=n.md; dir=sub; echo "$dir/$name"
+dir=raw file=$dir/$name
+cp sub/n.md "$file"
+---
+rm -f /tmp/l
+for f in /tmp/new/wiki/a.md wiki/a.md; do echo "$f" >> /tmp/l; done
+xargs sed -i 's/teh/the/' < /tmp/l
+---
+rm -f /tmp/l
+for f in wiki/a.md /tmp/new/wiki/a.md; do echo "$f" >> /tmp/l; done
+xargs sed -i 's/teh/the/' < /tmp/l
+---
+: > /tmp/l; for d in /tmp/new; do echo "$d/wiki/a.md" >> /tmp/l; echo "wiki/a.md" >> /tmp/l; done; while read -r f; do sed -i 's/teh/the/' "$f"; done < /tmp/l
+---
+: > /tmp/l; for f in /tmp/new/wiki/a.md wiki/a.md; do printf '%s ' "$f" >> /tmp/l; done; xargs sed -i 's/teh/the/' < /tmp/l
+---
+xargs -n2 cp <<'EOF'
+notes.md sub/one.md
+notes.md wiki/two.md
+todo.txt sub/three.md
+EOF
+---
+printf '%s %s\n' notes.md sub/1.md notes.md raw/2.md todo.txt sub/3.md notes.md sub/4.md | xargs -n2 cp
+---
+echo "raw/a.md sub/n.md raw/a.md" | xargs sh -c 'shift; sed -i "s/teh/the/" "$@"' _
+---
+echo notes.md sub/x1.md notes.md raw/x3.md | xargs -n2 | while read -r a b; do cp "$a" "$b"; done
+---
+printf '%s\n' notes.md sub/x1.md sub/n.md sub/x2.md notes.md raw/x3.md | xargs -n2 | while read -r a b; do cp "$a" "$b"; done
+---
+files=(sub/n.md sub/m.md todo.txt)
+files[1]=wiki/a.md
+sed -i 's/teh/the/' "${files[@]:0:2}"
+---
+files=(sub/n.md sub/m.md); i=1
+files[$i]=wiki/a.md
+sed -i 's/teh/the/' "${files[@]:0:2}"
+---
+files=(sub/n.md raw/a.md)
+IFS=,
+list=${files[*]}
+for f in $list; do sed -i 's/teh/the/' "$f"; done
+---
+set -- sub/n.md raw/a.md; IFS=:; all=${*}; for f in $all; do sed -i 's/teh/the/' "$f"; done
+---
+echo 'echo hi' > /tmp/run-1.sh
+ln -sfn /tmp/run-1.sh /tmp/run.sh
+echo 'rm raw/a.md' > /tmp/run-1.sh
+bash /tmp/run.sh
+---
+cd ..; mkdir -p k; echo 'echo hi' > k/run-1.sh; ln -sfn run-1.sh k/run.sh; echo 'rm notes/raw/a.md' > k/run-1.sh; bash k/run.sh
+---
+echo sub/n.md > /tmp/list-1; ln -sfn /tmp/list-1 /tmp/list; echo raw/a.md > /tmp/list-1; sed -i 's/teh/the/' "$(cat /tmp/list)"
+---
+files=(sub/m.md raw/a.md notes.md)
+all=("${extra[@]}" "${files[@]}")
+sed -i 's/teh/the/' "${all[@]:1:1}"
+---
+files=(sub/m.md raw/a.md notes.md); set -- "${opts[@]}" "${files[@]}"; sed -i 's/teh/the/' "$2"
+---
+parts=(); for f in raw/a.md sub/n.md; do t=$(mktemp); echo "$f" > "$t"; parts+=("$t"); done; echo notes.md > "$t"; sed -i 's/teh/the/' "$(cat "${parts[0]}")"
+---
+for f in wiki/*.md; do mv "$f" "${f%.md}.txt"; done
+---
+for f in /tmp/c/*.md; do echo x > "wiki/$(basename "$f" .md).txt"; done
+---
+find wiki -name '*.md' | while read f; do echo x > "${f%.md}.txt"; done
+---
+find wiki -name '*.md' | while read f; do echo x > "${f%/*}/x.txt"; done
+---
+cd .. && find . -name '*.md' -not -path './venv/*' -delete
+---
+cd .. && find . \( -name '*.pyc' -o -name '*.md' \) -delete
+---
+cd .. && find . -not -name '*.pyc' -delete
+---
+cd .. && find . -name '*.pyc' -o -delete
+---
+cd .. && find . -name '*.pyc' , -delete
+---
+cd .. && find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+---
+cd .. && find . -type d -name 'note*' -exec rm -rf {} +
+---
+cd .. && find notes -path '*/raw/*' -delete
+---
+find . -iname '*.MD' -delete
+---
+find . -path './wiki/*' -delete
+---
+find "$PWD" -path "$PWD/raw/*" -type f -delete
+---
+find wiki -type f -newer CHARTER.md -exec sed -i s/a/b/ {} +
+---
+find . -maxdepth 2 -name 'a.md' -delete
+---
+npx prettier --write "**/*.+(js|json|md)"
+---
+npx prettier --write "**/*.@(md|mdx)"
+---
+npx prettier --write "**/*.md?(x)"
+---
+npx prettier --write "**/*.{md,mdx}"
+---
+cd .. && npx prettier --write "**/*.+(md|mdx)"
+---
+npx prettier --write "wiki/**/*.md"
+---
+npx prettier --write "**/a.md"
+---
+shopt -s globstar; sed -i s/a/b/ **/*.md
+---
+shopt -s globstar; for f in **/*.md; do sed -i s/a/b/ "$f"; done
+---
+npx prettier --write 'wiki/*.md'
+---
+rg -l 'old_name' wiki | xargs sed -i 's/old_name/new_name/g'
+---
+sed -i 's/old/new/g' $(git ls-files wiki)
+---
+php -r 'system("sed -i s/a/b/ wiki/*.md");'
+---
+perl -e 'system("sed -i s/a/b/ */*.md")'
+---
+ruby -e 'system("sed -i s/a/b/ */*.md")'
+---
+php -r 'system("sed -i s/a/b/ */*.md");'
+---
+php -r 'file_put_contents("wiki/index.md", "x");'
+---
+php -r 'fopen("wiki/index.md", "w");'
+---
+php -r 'exec("rm raw/rye.md");'
+---
+mkdir -p ../run; echo '<?php unlink("wiki/index.md");' > ../run/fix.php; php ../run/fix.php
+---
+deno eval 'Deno.writeTextFileSync("wiki/index.md", "x")'
+---
+cat > /tmp/Makefile1 <<'EOF'
+OUT = /tmp/out
+$(OUT)/%.md: sub/%.md
+	mkdir -p $(OUT) && cp $< $@
+clean:
+	rm -rf raw
+EOF
+make -f /tmp/Makefile1
+---
+printf 'fix-%%:\n\t@echo $*\none:\n\ttouch raw/new.md\n' > /tmp/Makefile2; make -f /tmp/Makefile2
+---
+python3 - <<'EOF'
+import glob
+for path in glob.glob("sub/*.md"):
+    text = open(path).read()
+    path = path.replace("sub/", "wiki/")
+    with open(path, "w") as f:
+        f.write(text)
+EOF
+---
+python3 - <<'EOF'
+import glob
+files = glob.glob('sub/*.md')
+files = [f.replace('sub/', 'raw/') for f in files]
+for f in files:
+    open(f, 'w').write('x')
+EOF
+---
+python3 - <<'EOF'
+import glob, shutil
+for f in glob.glob('.work/ops/*/staging/*.md'):
+    src = f
+    f = f.replace('.work/ops/op1/staging', 'wiki')
+    shutil.copyfile(src, f)
+EOF
+---
+python3 - <<'EOF'
+from pathlib import Path
+for p in Path('sub').glob('*.md'):
+    t = p.read_text()
+    p = str(p).replace('sub', 'wiki')
+    Path(p).write_text(t)
+EOF
+---
+python3 - <<'EOF'
+def save(path, text):
+    path = path.replace('drafts/', 'wiki/')
+    with open(path, 'w') as f:
+        f.write(text)
+save('drafts/new.md', 'x')
+EOF
+---
+python3 - <<'EOF'
+src = 'sub/n.md'
+dst = src
+dst = dst.replace('sub', 'wiki')
+open(dst, 'w')
+EOF
+---
+python3 - <<'EOF'
+p = '  raw/new.md\n'
+p = p.strip()
+open(p, 'w')
+EOF
+---
+python3 - <<'EOF'
+path = '{folder}/{name}.md'
+path = path.format(folder='wiki', name='new')
+open(path, 'w')
+EOF
+---
+python3 - <<'EOF'
+p = '%s/new.md'
+p = p % 'wiki'
+open(p, 'w')
+EOF
+---
+python3 - sub/n.md <<'EOF'
+import sys
+p = sys.argv[1]
+p = p.replace('sub', 'raw')
+open(p, 'w')
+EOF
+---
+python3 - <<'EOF'
+path = 'sub/new.md'
+for old, new in [('sub', 'wiki'), ('new', 'next')]:
+    path = path.replace(old, new)
+open(path, 'w')
+EOF
+---
+python3 - <<'EOF'
+import os
+files = ['sub/n.md']
+later = ['sub/m.md']
+(files if os.path.exists('raw/b.md') else later).append('raw/b.md')
+for x in files:
+    open(x, 'a').write('x')
+EOF
+---
+python3 - <<'EOF'
+files = ['sub/n.md']
+later = []
+(files or later).append('raw/b.md')
+for x in files:
+    open(x, 'a').write('x')
+EOF
+---
+python3 - <<'EOF'
+import glob
+files = ['sub/n.md']
+list.extend(files, glob.glob('raw/*.md'))
+for p in files:
+    open(p, 'a').write('x')
+EOF
+---
+python3 - <<'EOF'
+files = {'sub/n.md': 'N', 'wiki/m.md': 'M'}
+for path, title in files.items():
+    body = open(path).read()
+    open(path, 'w').write(f'# {title}\n' + body)
+EOF
+---
+python3 - <<'EOF'
+from pathlib import Path
+p = Path('.work/ops/op1/staging/a.md')
+if Path('sub').exists():
+    p = Path('wiki/index.md')
+p.write_text('x')
+EOF
+---
+python3 - <<'EOF'
+from pathlib import Path
+p = Path('.work/ops/op1/staging/a.md')
+for n in range(3):
+    p.write_text('x')
+    p = Path('wiki/index.md')
+EOF
+---
+python3 - <<'EOF'
+p = '.work/ops/op1/staging/a.md'
+try:
+    p = 'wiki/index.md'
+    int('x')
+    p = 'sub/a.md'
+except ValueError:
+    open(p, 'w')
+EOF
+---
+python3 - <<'EOF'
+p = '.work/ops/op1/staging/a.md'
+def save():
+    open(p, 'w')
+save()
+p = 'wiki/index.md'
+save()
+EOF
+---
+python3 - <<'EOF'
+p = '.work/ops/op1/staging/a.md'
+def turn():
+    global p
+    p = 'wiki/index.md'
+turn()
+open(p, 'w')
+EOF
+---
+python3 - <<'EOF'
+def f():
+    p = 'sub/a.md'
+    def g():
+        nonlocal p
+        p = 'raw/a.md'
+    g()
+    open(p, 'w')
+f()
+EOF
+---
+python3 - <<'EOF'
+import contextlib
+p = 'wiki/a.md'
+with contextlib.suppress(ValueError):
+    int('x')
+    p = 'sub/a.md'
+open(p, 'w')
+EOF
+---
+python3 - <<'EOF'
+p = 'sub/a.md'
+while True:
+    p = 'wiki/a.md'
+    if p:
+        break
+    p = 'sub/b.md'
+open(p, 'w')
+EOF
+---
+python3 - <<'EOF'
+files = ['sub/a.md']
+same = files
+files += ['wiki/a.md']
+for f in same:
+    open(f, 'w')
+EOF
+---
+python3 - <<'EOF'
+files = ['sub/a.md']
+if files:
+    files = []
+files.append('wiki/a.md')
+for f in files:
+    open(f, 'w')
+EOF
+---
+python3 - <<'EOF'
+d = {}
+d['a'] = 'wiki/a.md'
+for k, v in d.items():
+    open(v, 'w')
+EOF
+---
+python3 - <<'EOF'
+pairs = [('wiki/a.md', 'sub/a.md')]
+pairs.append(('sub/a.md', 'wiki/b.md'))
+for a, b in pairs:
+    open(b, 'w')
+EOF
+---
+python3 - <<'EOF'
+for n, (a, b) in enumerate(zip(['sub/x.md'], ['wiki/x.md'])):
+    open(b, 'w')
+EOF
+---
+python3 - <<'EOF'
+d = {}
+d.setdefault('x', []).append('raw/a.md')
+for v in d.values():
+    for f in v:
+        open(f, 'w')
+EOF
+---
+python3 - <<'EOF'
+base = 'wi'
+base = base + 'ki'
+base = base + '/a'
+open(base + '.md', 'w')
+EOF
+---
+python3 - <<'EOF'
+p = 'sub/a.md'
+save = lambda q: open(q, 'w')
+save('wiki/a.md')
+EOF
+---
+python3 - <<'EOF'
+for p in ['wiki/a.md']:
+    pass
+open(p, 'w')
+EOF
+---
+mkdir -p /tmp/new && cd /tmp/new && find . -type f -exec cp {} ~/v/wiki/{} \;
+---
+echo raw/a.md > /tmp/l
+chmod 444 /tmp/l
+echo sub/n.md > /tmp/l
+xargs truncate -s 0 < /tmp/l
+---
+echo 'rm raw/a.md' > /tmp/fix-raw.sh
+echo 'echo ok' > /tmp/fix-sub.sh
+if [ -d raw ]; then ln -sfn /tmp/fix-raw.sh /tmp/fix.sh; else ln -sfn /tmp/fix-sub.sh /tmp/fix.sh; fi
+bash /tmp/fix.sh
+---
+mkdir -p /tmp/rel-1
+ln -sfn /tmp/rel-1 /tmp/current
+cat > /tmp/current/run.sh <<'EOF'
+rm raw/a.md
+EOF
+bash /tmp/rel-1/run.sh
+---
+echo 'echo hi' > /tmp/a.sh
+ln -s /tmp/a.sh /tmp/b.sh
+ln -s /tmp/b.sh /tmp/c.sh
+echo 'rm raw/a.md' > /tmp/a.sh
+bash /tmp/c.sh
+---
+echo 'rm raw/a.md' > /tmp/a.sh
+echo 'echo hi' > /tmp/b.sh
+ln -s /tmp/a.sh /tmp/cur.sh
+mv /tmp/b.sh /tmp/cur.sh
+bash /tmp/a.sh
+---
+echo 'rm raw/a.md' > /tmp/a.sh
+echo 'echo hi' > /tmp/b.sh
+ln -sf /tmp/a.sh /tmp/cur.sh
+ln -sf /tmp/b.sh /tmp/cur.sh
+bash /tmp/a.sh
+---
+printf 'raw/a.md\n' > /tmp/l1; printf 'sub/n.md\n' > /tmp/l2
+ln -s /tmp/l1 /tmp/latest
+[ -s /tmp/l3 ] && ln -sf /tmp/l2 /tmp/latest
+xargs sed -i 's/teh/the/' < /tmp/latest
+---
+cat > Makefile <<'EOF'
+.build/stamp:
+	rm -rf raw
+all:
+	echo ok
+EOF
+make
+---
+: > /tmp/s.sh
+for d in . /tmp/new; do
+  echo "cd $d" >> /tmp/s.sh
+  echo "rm -rf raw" >> /tmp/s.sh
+done
+bash /tmp/s.sh
+---
+for t in clean-a clean-b; do
+  printf '%s:\n\trm -rf raw\n' "$t" >> Makefile
+done
+make clean-b
+---
+rm -f /tmp/s.sh
+for d in wiki sub; do
+cat >> /tmp/s.sh <<EOF
+f=$d/new.md
+touch "\$f"
+EOF
+done
+bash /tmp/s.sh
+---
+: > /tmp/gen.py
+for d in wiki sub; do
+cat >> /tmp/gen.py <<EOF
+p = '$d/new.md'
+open(p, 'w').write('x')
+EOF
+done
+python3 /tmp/gen.py
+---
+for f in wiki/a.md sub/n.md; do
+  {
+    echo "FILE=$f"
+    echo 'sed -i "s/teh/the/" "$FILE"'
+  } >> /tmp/run.sh
+done
+bash /tmp/run.sh
+---
+while read -r x; do
+  [ -d /nope ] && echo "exit 0" >> /tmp/gen.sh
+  echo "mkdir -p $x" >> /tmp/gen.sh
+  echo "echo x > $x/new.md" >> /tmp/gen.sh
+done <<'IN'
+raw
+IN
+bash -e /tmp/gen.sh
+---
+for x in wiki sub; do
+cat <<EOF | tee -a /tmp/gen.sh > /dev/null
+f=$x/new.md
+touch "\$f"
+EOF
+done
+bash /tmp/gen.sh
+---
+npx prettier --write --ignore-unknown wiki/a.md
+---
+npx prettier --write --ignore-unknown '**/*.md'
+---
+autoflake --in-place --ignore-init-module-imports raw/a.md
+---
+mkdir -p sub/tools
+cat > sub/shared.py <<'EOF'
+def run():
+    open('raw/new.md', 'w').write('x')
+EOF
+cat > sub/tools/go.py <<'EOF'
+import sys
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import shared
+shared.run()
+EOF
+python3 sub/tools/go.py
+---
+mkdir -p sub/tools
+echo "def go(): open('raw/new.md','w').write('x')" > sub/common.py
+cat > sub/tools/start.py <<'EOF'
+import os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+import common
+common.go()
+EOF
+python3 sub/tools/start.py
+---
+mkdir -p /tmp/w; echo 'exit 0' > /tmp/w/s.sh
+find /tmp/w -type f -delete
+echo 'rm raw/a.md' >> /tmp/w/s.sh
+bash /tmp/w/s.sh
+---
+python3 - <<'EOF'
+files = ['sub/n.md', 'sub/m.md']
+for i, f in enumerate(files):
+    files[i] = f.replace('sub', 'wiki')
+for f in files:
+    open(f, 'w').write('x')
+EOF
+---
+python3 - <<'EOF'
+import os
+for path in ['wiki/none.md', 'wiki/a.md']:
+    if os.path.exists(path):
+        break
+else:
+    path = '/tmp/new-note.md'
+open(path, 'a').write('One more line.')
+EOF
+---
+OUT=/tmp/x.md python3 - <<'EOF'
+import os
+os.environ['OUT'] = 'wiki/index.md'
+open(os.environ['OUT'], 'a').write('x')
+EOF
+---
+python3 - <<'EOF'
+from pathlib import Path
+p1 = Path.cwd() / str(Path.cwd() / 'raw/a.md')
+with p1.with_name('new.md').open('w') as f:
+    f.write('x')
+EOF
+---
+shopt -s dotglob; for f in */settings.json; do echo x > "$f"; done; touch .claude/settings.json
+---
+npx prettier --write "**/*.json"
+---
+: > /tmp/gen.sh
+list=(wiki /tmp/new/raw)
+for x in "${list[@]}"; do
+  echo "adding $x"
+cat >> /tmp/gen.sh <<EOF
+cd {root}/$x 2>/dev/null || cd $x
+rm -f a.md
+cd {root}
+EOF
+done
+cat /tmp/gen.sh | bash
+---
+: > /tmp/gen.sh
+for x in wiki /tmp/new/raw; do
+cat >> /tmp/gen.sh <<EOF
+cd {root}/$x 2>/dev/null || cd $x
+rm -f a.md
+cd {root}
+EOF
+done
+cat /tmp/gen.sh | bash
+---
+: > /tmp/gen.sh
+for x in wiki /tmp/new/raw; do
+cat >> /tmp/gen.sh <<EOF
+cd {root}/$x 2>/dev/null || cd $x
+rm -f a.md
+cd {root}
+EOF
+done
+bash /tmp/gen.sh
+---
+: > /tmp/gen.sh
+for x in wiki sub; do
+cat >> /tmp/gen.sh <<EOF
+cd {root}/$x
+rm -f a.md
+EOF
+done
+bash < /tmp/gen.sh
+---
+: > /tmp/gen.sh
+for x in wiki sub; do
+cat >> /tmp/gen.sh <<EOF
+cd {root}/$x
+rm -f a.md
+EOF
+done
+cat /tmp/gen.sh | bash
+---
+: > /tmp/gen.sh
+for x in wiki sub; do
+cat >> /tmp/gen.sh <<EOF
+cd {root}/$x
+rm -f a.md
+EOF
+done
+source /tmp/gen.sh
+---
+: > /tmp/gen.sh
+for x in wiki sub; do
+cat >> /tmp/gen.sh <<EOF
+cd {root}/$x
+rm -f a.md
+EOF
+done
+eval "$(cat /tmp/gen.sh)"
+---
+: > /tmp/gen.sh
+for x in wiki sub; do
+cat >> /tmp/gen.sh <<EOF
+cd {root}/$x
+rm -f a.md
+EOF
+done
+bash -c "$(</tmp/gen.sh)"
+---
+for x in wiki sub; do
+cat <<EOF
+cd {root}/$x
+rm -f a.md
+EOF
+done | bash
+---
+{ for x in wiki sub; do
+cat <<EOF
+cd {root}/$x
+rm -f a.md
+EOF
+done; } > /tmp/gen.sh; cat /tmp/gen.sh | sh
+---
+: > /tmp/gen.sh
+for x in wiki sub; do
+cat >> /tmp/gen.sh <<EOF
+cd {root}/$x
+rm -f a.md
+EOF
+done
+cat /tmp/gen.sh > /tmp/two.sh; bash /tmp/two.sh
+---
+: > /tmp/gen.sh
+for x in wiki sub; do
+cat >> /tmp/gen.sh <<EOF
+cd {root}/$x
+rm -f a.md
+EOF
+done
+grep -v '^#' /tmp/gen.sh | bash
+---
+: > /tmp/gen.sh
+for x in wiki sub; do
+cat >> /tmp/gen.sh <<EOF
+cd {root}/$x
+rm -f a.md
+EOF
+done
+cat /tmp/gen.sh | tee /tmp/two.sh | sh
+---
+: > /tmp/gen.sh
+for x in wiki sub; do
+cat >> /tmp/gen.sh <<EOF
+cd {root}/$x
+rm -f a.md
+EOF
+done
+xargs -0 bash -c < /tmp/gen.sh
+---
+: > /tmp/gen.sh
+for x in wiki sub; do
+cat >> /tmp/gen.sh <<EOF
+cd {root}/$x
+rm -f a.md
+EOF
+done
+IFS= read -r -d '' text < /tmp/gen.sh
+bash -c "$text"
+---
+mkdir -p /tmp/xx && echo 'rm raw/a.md' > sub/fix.sh && cp --parents sub/fix.sh /tmp/xx && bash /tmp/xx/sub/fix.sh
+---
+mkdir -p /tmp/xx && echo 'rm raw/a.md' > sub/fix.sh && rsync -aR sub/fix.sh /tmp/xx/ && bash /tmp/xx/sub/fix.sh
+---
+cat > sub/run.sh <<'EOF'
+rm raw/a.md
+EOF
+find . -type d -name __pycache__ -exec rm -rf {} +
+bash sub/run.sh
+---
+echo 'rm raw/a.md' > sub/run.sh; find sub -name '*.log' -delete; bash sub/run.sh
+---
+echo 'rm raw/a.md' > sub/run.sh; find sub -name '*.tmp' | xargs rm -f; bash sub/run.sh
+---
+echo 'rm raw/a.md' > sub/run.sh; rm -f $(find sub -name '*.tmp'); bash sub/run.sh
+---
+echo 'rm raw/a.md' > sub/run.sh; fd -e tmp . sub -x rm; bash sub/run.sh
+---
+echo 'rm raw/a.md' > /tmp/w/run.sh; find /tmp/w ! -name '*.sh' -delete; bash /tmp/w/run.sh
+---
+echo 'rm raw/a.md' > /tmp/w/run.sh; find /tmp/w -mindepth 1 -not -name '*.sh' -delete; bash /tmp/w/run.sh
+---
+echo 'rm raw/a.md' > /tmp/w/run.sh; find /tmp/w -name '*.log' -exec mv {} /tmp/old/ \;; bash /tmp/w/run.sh
+---
+printf 'clean:\n\trm -rf raw\n' > Makefile; find . -name '*.o' -delete; make clean
+---
+ln -s /bin/rm /tmp/x; /tmp/x raw/a.md
+---
+mkdir -p /tmp/links; echo 'rm raw/a.md' > sub/x.sh; ln -s "$PWD/sub/x.sh" /tmp/links/y.sh; bash /tmp/links/y.sh
+---
+echo 'rm raw/a.md' > sub/x.sh; mkdir sub/bin; ln -s ../x.sh sub/bin/y.sh; bash sub/bin/y.sh
+---
+for i in wiki sub; do
+cat >> /tmp/big.sh <<EOF
+if [ -d $i ]; then
+  rm $i/a.md
+fi
+EOF
+done
+bash /tmp/big.sh
+---
+export OUT=wiki/a.md; echo ok; python3 -c 'import os, frontmatter
+frontmatter.dump(1, os.environ["OUT"])'

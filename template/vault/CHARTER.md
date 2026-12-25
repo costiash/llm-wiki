@@ -12,8 +12,8 @@ To hold what our sources say on a subject, in their own terms and linked back to
 
 ## Focus question
 
-<!-- Optional. If one question is behind this wiki, write it here. The pages about sources are then also checked for
-leaning towards it. Leave this empty if there is none. -->
+<!-- Optional. If one question is behind this wiki, write it below this hint, not in it. The
+pages about sources are then also checked for leaning towards it. If there is none, leave this empty. -->
 
 ## Changelog
 

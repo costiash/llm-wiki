@@ -1,6 +1,7 @@
 # How sources are chosen
 
-Write the rules down before you add sources, so nobody has to wonder later whether they were picked to fit an answer. This file is yours. `baseline: declared` in `llm-wiki.yaml` needs it filled in.
+<!-- Write the rules down before you add sources, so nobody has to wonder later whether they were picked to fit an
+answer. This file is yours. `baseline: declared` in `llm-wiki.yaml` needs it filled in. -->
 
 ## What is wanted
 

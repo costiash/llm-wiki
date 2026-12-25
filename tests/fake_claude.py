@@ -12,12 +12,13 @@ from pathlib import Path
 from typing import Any
 
 
-def main() -> int:
+def main() -> int:  # noqa: C901 - one step per way to behave
     if sys.argv[1:] == ["--version"]:
         sys.stdout.buffer.write(os.fsencode(os.environ.get("FAKE_VERSION", "2.1.354 (Claude Code)")))
         return 0
     mode = os.environ.get("FAKE_CLAUDE", "good")
-    Path("fake-claude-call.json").write_text(json.dumps({"arguments": sys.argv[1:], "stdin": sys.stdin.read(),
+    agent = f"-{sys.argv[sys.argv.index('--agent') + 1]}" if "--agent" in sys.argv else ""
+    Path(f"fake-claude-call{agent}.json").write_text(json.dumps({"arguments": sys.argv[1:], "stdin": sys.stdin.read(),
                                                          "memory": os.environ.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY")}))
     if mode.startswith("hang"):
         # Like Claude: its command runs in a process group of its own, and is still there after a hard kill.
@@ -31,8 +32,8 @@ def main() -> int:
 
             signal.signal(signal.SIGTERM, end)
         started = f"{os.getpid()} {command.pid} {command.stdout.readline().strip()}" if command.stdout else ""
-        Path("pids.tmp").write_text(started)
-        Path("pids.tmp").rename("fake-claude-pids")
+        Path(f"pids{agent}.tmp").write_text(started)
+        Path(f"pids{agent}.tmp").rename(f"fake-claude-pids{agent}")
         time.sleep(300)
     if mode == "crash":
         print("API Error: no luck", file=sys.stderr)
@@ -44,7 +45,10 @@ def main() -> int:
         print("[" * 300_000)
         return 0
     result: dict[str, Any] = {"type": "result", "subtype": "success", "is_error": False,
-                              "structured_output": {"name": "" if mode == "no rules" else os.environ["FAKE_NAME"]}}
+                              "structured_output": {"name": "" if mode == "no rules" else os.environ.get("FAKE_NAME")}}
+    if mode == "verdicts":  # agent -> its answer; none is a failed session
+        answer = json.loads(os.environ["FAKE_VERDICTS"])[agent.removeprefix("-")]
+        result |= {"structured_output": answer} if answer else {"is_error": True, "result": "usage limit reached"}
     if mode == "error":
         result |= {"is_error": True, "result": "Not logged in"}
     if mode == "cut":

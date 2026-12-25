@@ -161,6 +161,6 @@ def _fill(root: Path, contents: dict[str, bytes]) -> None:
     for path, data in contents.items():
         file = root / path
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_bytes(data)
+        state.write_new(file, data)  # onto the disk: an empty program would refuse nothing
         if Installation.is_program(path):
             file.chmod(0o755)

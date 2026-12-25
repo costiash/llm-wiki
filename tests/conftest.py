@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
+import sys
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
@@ -127,3 +130,44 @@ def wiki(tmp_path: Path) -> Wiki:
     for slug in (SOURCE, YEAST, DERIVED):
         opened.vault.page(slug).write_text(page(slug), encoding="utf-8")
     return opened
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Return a git repository with one file in it, in a home folder of its own."""
+    folder = tmp_path / "home" / "bakery"
+    (folder / ".git").mkdir(parents=True)
+    (folder / "README.md").write_text("bread\n")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    return folder
+
+
+@pytest.fixture
+def installed(project: Path) -> Wiki:
+    init.write(init.plan(project, name="Bread"))
+    return state.open_wiki(project)
+
+
+@pytest.fixture
+def claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    program = folder / "claude"
+    command = shlex.join([sys.executable, str(Path(__file__).with_name("fake_claude.py"))])
+    program.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
+
+    def behave(mode: str = "good", name: str = "Bread", version: str = "2.1.354 (Claude Code)") -> None:
+        monkeypatch.setenv("FAKE_CLAUDE", mode)
+        monkeypatch.setenv("FAKE_NAME", name)
+        monkeypatch.setenv("FAKE_VERSION", version)
+
+    behave()
+    return behave
+
+
+def run(wiki: Wiki, *arguments: str, folder: Path | None = None) -> subprocess.CompletedProcess[str]:
+    """Run the installed copy, the way a person does."""
+    return subprocess.run([wiki.vault.launcher, *arguments], cwd=folder or wiki.vault.root, capture_output=True,
+                          text=True, check=False)

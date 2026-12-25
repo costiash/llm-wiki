@@ -1,0 +1,994 @@
+cd .work/ops/op1/staging && for f in *.md; do sed -i 's/Teh/The/' "$f"; done; cd -
+---
+cd .work/ops/op1/staging && for f in *.md; do sed -i 's/Teh/The/' "$f"; done && cd ../../../.. && .llm-wiki/bin/llm-wiki op validate --op x
+---
+for f in .work/ops/op1/staging/*.md; do sed -i 's/Teh/The/' "$f"; done; cd wiki && ls *.md
+---
+cd raw && ls && cd .. && echo '{"update": {}}' | jq . > .work/ops/op1/staging/dispositions.json
+---
+cd raw && head -5 rye.md && cd .. && grep -c rye wiki/index.md | tee n.txt
+---
+cd wiki && ls *.md && cd .. && ls raw | sort > list.txt
+---
+cd wiki && ls && cd ../.work/ops/op1/staging && cat *.md | sed 's/teh/the/' > all.md
+---
+cd wiki && ls *.md && cd .. && cat wiki/index.md | pbcopy
+---
+cd wiki && ls | wc -l && cd .. && echo done > done.txt
+---
+f=raw/rye.md && wc -w "$f" && f=.work/ops/op1/staging/source-kim2026-rye.md && sed -i 's/Teh/The/' "$f"
+---
+for p in source-kim2026-rye; do f=wiki/$p.md; ls "$f" 2>/dev/null; f=.work/ops/op1/staging/$p.md; sed -i 's/Teh/The/' "$f"; done
+---
+main() { local f=wiki/index.md; wc "$f"; f=/tmp/x; date > "$f"; }; main
+---
+cd wiki && for ((i=3; i>0; i--)); do echo $i; done
+---
+cd raw && for ((i=1; i<=3; i++)); do head -$i rye.md; done
+---
+step=200; for ((s=1; s<=900; s+=step)); do sed -n "${s},$((s+step-1))p" .work/ops/op1/source.txt; done
+---
+pushd wiki && ls && popd && echo x > y.txt
+---
+pushd raw && sha256sum * > /var/tmp/sums && popd && mv /var/tmp/sums sums.txt
+---
+for d in wiki raw; do cd $d; ls; cd ..; done; touch done.txt
+---
+if cd wiki; then ls; cd ..; fi; touch done.txt
+---
+OP=$(ls -t .work/ops | head -1); cd ".work/ops/$OP/staging" && sed -i "s/teh/the/" *.md
+---
+T=$(mktemp -d); cd $T; tar xzf /tmp/a.tgz; ls
+---
+T=$(mktemp -d); cd "$T" || exit 1; tar xzf /tmp/a.tgz; ls
+---
+{ show() { head -3 "$1"; }; for f in wiki/*.md; do show "$f"; done; } > /tmp/report.txt
+---
+if true; then show() { head -3 "$1"; }; show raw/rye.md; fi
+---
+git fsck
+---
+git gc
+---
+git config user.name
+---
+git checkout -q -b notes
+---
+git switch -q -c x
+---
+git apply --stat x.patch
+---
+git restore -S wiki/index.md
+---
+git apply --check /var/tmp/x.patch
+---
+git bundle create /var/tmp/x.bundle --all
+---
+git format-patch -1 --stdout > /var/tmp/x.patch
+---
+gh repo view
+---
+gh repo list
+---
+gh config get editor
+---
+gh extension list
+---
+gh secret list
+---
+gh cache list
+---
+gh alias list
+---
+gh gist create /var/tmp/x.md
+---
+gh repo clone a/b /var/tmp/b
+---
+cd guidance && docker ps
+---
+python3 ../src/app.py --out {root}/notes.txt
+---
+node ../src/index.js --out {root}/notes.txt
+---
+python3 -c "import sys; open(sys.argv[1],'w').write('x')" "$PWD/notes.txt"
+---
+ls -l /proc/*/exe 2>/dev/null | grep llm-wiki
+---
+ls -l /proc/*/cwd 2>/dev/null | grep notes
+---
+case :$PATH:
+in
+ *:/bin:*) echo yes ;;
+ *) echo no ;;
+esac
+---
+python3 -c "print(open('.work/ops/op1/source.txt').read()[10000:20000])"
+---
+python3 - <<'E'
+print(open('.work/ops/op1/source.txt').read()[10000:20000])
+E
+---
+mkdir -p sub/new && cd "$_" && touch y.md
+---
+ok() { local m="$1"; echo "ok   $m"; }
+bad() { local m="$1"; echo "BAD  $m"; }
+has() { local f="$1" s="$2"; if grep -q "^## $s" "$f"; then ok "$f $s"; else bad "$f $s"; fi; }
+page() { local f="$1"; for s in Summary Content Traces; do has "$f" "$s"; done; }
+for f in .work/ops/*/staging/*.md wiki/source-*.md; do page "$f"; done
+---
+step() { local label=$1; shift; echo "== $label"; "$@"; }
+step "words" wc -w wiki/a.md
+step "lines" wc -l wiki/a.md
+---
+check() {
+  local page=$1 word=$2
+  if grep -q "$word" "$page"; then echo "ok $page"; else echo "missing $word in $page"; fi
+}
+check wiki/a.md teh
+check wiki/b.md teh
+---
+max() { local m=0; for x in "$@"; do (( x > m )) && m=$x; done; echo "$m"; }
+max 3 9 4
+---
+pages() { find wiki -name '*.md' -not -path '*/.state/*'; }
+pages | wc -l
+pages | xargs wc -w | tail -1
+---
+in_dir() { local d=$1; shift; (cd "$d" && "$@"); }
+in_dir raw grep -c teh a.md b.md
+---
+cat() { command cat "$@"; }; cat wiki/a.md
+---
+i=0
+while read -r line; do
+  i=$((i+1))
+  [ $((i % 2)) -eq 0 ] && echo "$i: $line"
+done < raw/a.md
+---
+total=0
+for f in raw/*; do
+  [ -f "$f" ] || continue
+  size=$(stat -c %s "$f")
+  total=$((total + size))
+done
+echo "$total bytes"
+---
+for ((i=2; i>0; i--)); do sed -n "${i}p" raw/a.md; done
+---
+cd raw && ls -S | head -3 && cd - > /dev/null && ls wiki
+---
+case $(file -b --mime-type raw/lee.pdf) in
+  application/pdf) pdftotext raw/lee.pdf - | head ;;
+  text/*) head raw/lee.pdf ;;
+esac
+---
+for w in teh page two; do printf '%s: ' "$w"; grep -ow "$w" raw/*.md wiki/*.md | wc -l; done
+---
+grep -rl teh raw | xargs -I{} sh -c 'echo "{}: $(wc -w < "{}")"'
+---
+find wiki -name '*.md' -exec sh -c 'for f; do echo "$f $(wc -l < "$f")"; done' _ {} +
+---
+ls wiki/*.md | xargs -n1 basename -s .md | sort > /tmp/out/slugs; comm -23 /tmp/out/slugs <(ls raw/*.md | xargs -n1 basename -s .md | sort)
+---
+diff <(sort wiki/a.md) <(sort .work/ops/op1/staging/d.md)
+---
+awk 'FNR==1{print "=== " FILENAME} FNR<=2' raw/*.md wiki/*.md
+---
+awk '/^---$/{n++; next} n==1' wiki/a.md
+---
+sed -E 's/\[\[([^]|]+)\|([^]]+)\]\]/\2/g; s/\[\[([^]]+)\]\]/\1/g' wiki/a.md
+---
+perl -ne 'while (/\[\[([^\]]+)\]\]/g) { print "$1\n" }' wiki/*.md
+---
+python3 -c "
+import sys, re
+text = sys.stdin.read()
+print(len(re.findall(r'\w+', text)))
+" < wiki/a.md
+---
+node -e "console.log(require('fs').readFileSync('sub/n.md','utf8').split('\n').length)"
+---
+head -c 200 raw/a.md | xxd | head -3
+---
+pdftotext -layout raw/lee.pdf /tmp/out/lee.txt && head /tmp/out/lee.txt
+---
+tar tf /tmp/backup.tar | grep '^wiki/'
+---
+unzip -p /tmp/backup.zip wiki/a.md | diff - wiki/a.md
+---
+rsync -avn wiki/ /tmp/new/wiki/ | head
+---
+T="$(mktemp -t wiki.XXXXXX)"; sort wiki/a.md > "$T"; sort -c "$T" && echo sorted
+---
+git diff HEAD~1 --stat && git status --short | head
+---
+git -c color.ui=never diff HEAD~1 | grep '^[-+]' | head
+---
+git ls-files | grep -c '\.md$'
+---
+git add -A && git commit -qm "notes: wiki/a.md" && git log -1 --stat
+---
+git config --get user.name; git config --list | head -3
+---
+git archive HEAD | tar x -C /tmp/out && ls /tmp/out
+---
+info() { echo "$(wc -w < "$1") $1"; }
+info wiki/a.md
+info raw/a.md
+---
+row() { printf '| %s | %s |\n' "$(basename "$1" .md)" "$(head -1 "$1")"; }
+for f in wiki/*.md; do row "$f"; done
+---
+backlinks() { for p in $(grep -rl "\[\[$1\]\]" wiki); do echo "$p"; done; }
+backlinks b
+---
+tree_of() { while read -r f; do echo "${f#wiki/}"; done < <(find wiki -name '*.md'); }
+tree_of
+---
+f() { arr=($(cat "$1")); echo "${#arr[@]}"; }; f raw/a.md
+---
+function count
+{
+  wc -w "$1"
+}
+count wiki/a.md
+---
+count() { set -- "$1" "$2"; wc -w "$1"; }; count wiki/a.md x
+---
+p() { python3 -c "import sys; print(len(open(sys.argv[1]).read().split()))" "$1"; }
+p sub/n.md
+---
+open() { head -5 "$1"; }; open wiki/a.md
+---
+S=.work/ops/op1/staging; for f in "$S"/*.md; do sed -i 's/teh/the/g' "$f"; done; grep -c teh "$S"/*.md
+---
+(cd .work/ops/op1/staging; perl -i -pe 's/teh/the/' *.md)
+---
+python3 - <<'EOF'
+from pathlib import Path
+p = Path('.work/ops/op1/staging/d.md')
+p.write_text(p.read_text().replace('teh', 'the'))
+EOF
+---
+F=.work/ops/op1/staging/dispositions.json; echo '{"a":"trace"}' > "$F"; T=$(mktemp); jq '.a="skip"' "$F" > "$T" && mv "$T" "$F"
+---
+{ sed -n '1,2p' .work/ops/op1/staging/d.md; echo "one more line"; } > /tmp/d && cp /tmp/d .work/ops/op1/staging/d.md
+---
+patch -s .work/ops/op1/staging/d.md <<'EOF'
+--- d.md
++++ d.md
+@@ -1 +1 @@
+-teh draft d
++the draft d
+EOF
+---
+mkdir -p .work/audits/a2 && cp wiki/a.md .work/audits/a2/ && echo ok > .work/audits/a2/note.md
+---
+OP=$(ls .work/ops | tail -1); cd ".work/ops/$OP/staging" && sed -i 's/teh/the/' d.md
+---
+for f in .work/ops/op1/staging/*.md; do diff -u "wiki/$(basename "$f")" "$f" 2>/dev/null; done; true
+---
+ls .work/ops/op1/staging | while read -r n; do sed -i 's/teh/the/' ".work/ops/op1/staging/$n"; done
+---
+.llm-wiki/bin/llm-wiki status; .llm-wiki/bin/llm-wiki op validate --op op1
+---
+.llm-wiki/bin/llm-wiki --help | head; .llm-wiki/bin/llm-wiki op --help
+---
+cat > /tmp/out/check.sh <<'EOF'
+#!/bin/bash
+for f in "$@"; do wc -w "$f"; done
+EOF
+bash /tmp/out/check.sh wiki/a.md raw/a.md
+---
+{ echo "| page | words |"; for f in wiki/*.md; do echo "| $(basename "$f") | $(wc -w < "$f") |"; done; } > /tmp/out/report.md; cat /tmp/out/report.md
+---
+for f in sub/*.md; do sed -i 's/teh/the/' "$f"; done; for f in wiki/*.md; do cat "$f"; done
+---
+printf 'raw/a.md\nwiki/a.md\n' > /tmp/out/list; while read -r f; do wc -w "$f"; done < /tmp/out/list; rm /tmp/out/list
+---
+cd /tmp/out && curl -sO file:///tmp/teh.txt && cat teh.txt
+---
+make -s -f - all <<'EOF'
+all:
+	@wc -w wiki/a.md
+EOF
+---
+echo "$(< wiki/a.md)" | wc -c; x=$(<raw/a.md); echo "${#x}"
+---
+printf '%s\n' "wiki/a.md > wiki/b.md" "rm raw/a.md"
+---
+cd raw; cd ..; cd -; ls; cd -; touch a.txt
+---
+rm() { command rm -i "$@"; }; rm /tmp/x
+---
+(cd raw); touch a.md
+---
+W=$(mktemp -d); trap 'rm -r "$W"' EXIT; cp wiki/a.md "$W/"; perl -pi -e 's/teh/the/' "$W/a.md"; cat "$W/a.md"
+---
+set -euo pipefail
+cd sub
+rm -f *.tmp
+---
+mkdir -p /tmp/work
+cd /tmp/work
+rm -rf raw
+---
+rm -rf sub/build; mkdir sub/build; cd sub/build; rm -f raw
+---
+sed 's/ / /g' raw/a.md
+---
+python3 -c "print(open('raw/a.md').read().count(' '))"
+---
+cd .work/ops/op1/staging && python3 -c "
+import glob
+for f in glob.glob('*.md'):
+    s = open(f).read(); open(f, 'w').write(s.replace('Teh', 'The'))"
+---
+cd .work/ops/op1/staging && python3 - <<'EOF'
+import os
+for f in os.listdir('.'):
+    s = open(f).read()
+    open(f, 'w').write(s.replace('Teh', 'The'))
+EOF
+---
+grep -rl rye wiki | xargs perl -lne 'print if /^## /'
+---
+for f in $(grep -rl rye wiki); do perl -ne 'print "$ARGV: $_" if /Summary/' "$f"; done
+---
+grep -rl 'Teh' .work/ops/op1/staging | xargs perl -pi -e 's/Teh/The/g'
+---
+node -p "require('./package.json').version"
+---
+log() { local msg="$1" out="${2:-/tmp/log.txt}"; echo "$msg" >> "$out"; }; log "$(date) started"; wc -w wiki/index.md
+---
+git checkout -qb notes
+---
+git checkout -B notes
+---
+git switch -C notes
+---
+git annotate wiki/index.md
+---
+git update-index --refresh
+---
+git --exec-path
+---
+git config user.name "Kim"
+---
+D=$(ls -d .work/ops/*/ | tail -1); cd "${D}staging" && ls && sed -i 's/teh/the/' source-*.md
+---
+printf 'cd "$1" || exit 1\nrm -rf wiki raw\n' > /tmp/new-wiki.sh && bash -n /tmp/new-wiki.sh && echo fine
+---
+fd -e md . wiki -x wc -w
+---
+for f in /tmp/a /tmp/b; do echo "$f" >> /tmp/list; done; xargs rm -f < /tmp/list; ls raw
+---
+( cat > /tmp/s.sh <<'EOF'
+echo hi
+EOF
+); bash /tmp/s.sh; ls raw
+---
+python3 .llm-wiki/llm-wiki.pyz doctor
+---
+python3 .llm-wiki/llm-wiki.pyz status
+---
+for f in raw/*.md; do
+  t=$(mktemp -d)
+  cp "$f" "$t/"
+  cd "$t"
+  sed -i 's/teh/the/' *.md
+  cd - >/dev/null
+  rm -r "$t"
+done
+---
+a=$(mktemp -d); b=$(mktemp -d)
+cp raw/a.md "$a/"; cp raw/a.md "$b/"
+rm -r "$a"
+cd "$b"
+sed -i 's/teh/the/' *.md
+---
+awk -v out=/tmp/out/x '{print > out}' raw/a.md
+---
+python3 -c "
+import os
+for r, d, fs in os.walk('sub'):
+    for f in fs:
+        p = os.path.join(r, f)
+        t = open(p).read()
+        open(p, 'w').write(t.replace('teh', 'the'))"
+---
+sed -i 's/Teh/The/' .work/ops/*/staging/*.md
+---
+cp /tmp/x.md .work/ops/*/staging/
+---
+echo done >> .work/ops/*/staging/d.md
+---
+python3 -c "
+import glob
+for p in glob.glob('.work/ops/*/staging/*.md'):
+    t = open(p).read()
+    open(p, 'w').write(t.replace('Teh', 'The'))"
+---
+python3 -c "
+from pathlib import Path
+for p in Path('.work/ops').glob('*/staging/*.md'):
+    p.write_text(p.read_text().replace('Teh', 'The'))"
+---
+cd .work/ops/op1/staging && python3 -c "
+import os
+for entry in os.scandir('.'):
+    if entry.name.endswith('.md'):
+        t = open(entry.path).read()
+        open(entry.path, 'w').write(t.replace('Teh', 'The'))"
+---
+cd .work/ops/op1/staging && node -e "
+const fs = require('fs');
+const d = JSON.parse(fs.readFileSync('dispositions.json'));
+d.skip['x'] = 'y';
+fs.writeFileSync('dispositions.json', JSON.stringify(d, null, 2));
+"
+---
+cd .work/ops/op1/staging && perl -i -pe '
+  s/Teh/The/;
+  s/adn/and/;
+' d.md
+---
+cd /tmp && python3 -m venv venv && source venv/bin/activate && pip install -r requirements.txt
+---
+source venv/bin/activate 2>/dev/null || true; pytest -q
+---
+[ -f .env.local ] && source .env.local; npm start
+---
+cd /tmp && uv venv .venv2 && source .venv2/bin/activate && uv pip install -e .
+---
+[ -f ~/.bashrc ] && source ~/.bashrc; npm test
+---
+for i in 1 2 3; do say() { echo "$1"; }; say hi; done
+---
+printf '%s\n' sub/b.md sub/a.md | sort | xargs rm -f
+---
+printf '%s\0' sub/b.md sub/a.md | xargs -0 rm -f
+---
+set -euo pipefail
+trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d)
+cp raw/a.md "$tmp/"
+---
+declare -A m=([one]=sub/a.md [two]=sub/n.md); rm "${m[one]}"
+---
+a=([0]=sub/n.md); rm "${a[0]}"
+---
+declare -A m=([one]=x [two]=y); echo "${m[one]}" "${!m[@]}"
+---
+a=$(mktemp -d); b=$(mktemp -d)
+cp raw/a.md "$a/"; cp raw/b.md "$b/"
+rm -r "$a"
+cd "$b"
+sed -i 's/teh/the/' *.md
+---
+python3 - <<'EOF'
+import os
+for r, d, fs in os.walk('sub'):
+    for f in fs:
+        if f.endswith('.md'):
+            p = os.path.join(r, f)
+            t = open(p).read()
+            open(p, 'w').write(t.replace('teh', 'the'))
+EOF
+---
+npx prettier --write .work/ops/*/staging/*.md
+---
+python3 /tmp/fix.py .work/ops/*/staging/*.md
+---
+for f in .work/ops/*/staging/*.md; do sed -i 's/Teh/The/' "$f"; done
+---
+for f in .work/ops/*/staging/*.md; do perl -pi -e 's/Teh/The/' "$f"; done
+---
+wc -w .work/ops/*/staging/*.md
+---
+diff wiki/concept-2026-01-02-proofing.md .work/ops/*/staging/concept-2026-01-02-proofing.md
+---
+cd .work/ops/*/staging && sed -i 's/Teh/The/' *.md
+---
+cd .work/ops/*/staging && ls
+---
+S=$(echo .work/ops/*/staging); sed -i 's/Teh/The/' "$S"/*.md
+---
+S=$(ls -d .work/ops/*/staging | tail -1); sed -i 's/Teh/The/' "$S"/*.md
+---
+S=.work/ops/*/staging; sed -i 's/Teh/The/' $S/*.md
+---
+sed -i 's/Teh/The/' .work/ops/op1/staging/*.md
+---
+sed -i 's/Teh/The/' .work/ops/op1/staging/source-*.md
+---
+sed -i 's/x/y/' .work/audits/*/*.md
+---
+find .work/ops/*/staging -name '*.md' -exec sed -i 's/Teh/The/' {} +
+---
+find .work/ops/*/staging -name '*.md' | xargs sed -i 's/Teh/The/'
+---
+grep -l Teh .work/ops/*/staging/*.md | xargs sed -i 's/Teh/The/'
+---
+grep -rl Teh .work/ops/*/staging | xargs sed -i 's/Teh/The/'
+---
+cd .work/ops/op1/staging && python3 -c "import glob, os; [os.rename(f, f.replace('.markdown', '.md')) for f in glob.glob('*.markdown')]"
+---
+cd .work/ops/op1/staging && python3 -c "
+import glob, os
+[os.rename(f, f.replace('.markdown', '.md')) for f in glob.glob('*.markdown')]"
+---
+cd .work/ops/op1/staging && node -e "const fs = require('fs'); const d = JSON.parse(fs.readFileSync('dispositions.json')); d.skip['x'] = 'y'; fs.writeFileSync('dispositions.json', JSON.stringify(d, null, 2));"
+---
+node -e "
+const fs = require('fs');
+const p = '.work/ops/op1/staging/dispositions.json';
+const d = JSON.parse(fs.readFileSync(p));
+d.skip['x'] = 'y';
+fs.writeFileSync(p, JSON.stringify(d, null, 2));
+"
+---
+cd .work/ops/op1/staging && perl -i -pe 's/Teh/The/; s/adn/and/' source-kim2026-rye.md
+---
+cd .work/ops/op1/staging && perl -i -pe '
+  s/Teh/The/;
+  s/adn/and/;
+' source-kim2026-rye.md
+---
+cd .work/ops/op1/staging && ruby -e "s = File.read('dispositions.json'); File.write('dispositions.json', s.strip)"
+---
+cd .work/ops/op1/staging && ruby -e "
+s = File.read('dispositions.json')
+File.write('dispositions.json', s.strip)
+"
+---
+cd .work/ops/op1/staging && python3 -c "import subprocess; print(subprocess.run(['wc', '-w', 'source-kim2026-rye.md'], capture_output=True, text=True).stdout)"
+---
+cd .work/ops/op1/staging && python3 -c "
+import subprocess
+print(subprocess.run(['wc', '-w', 'source-kim2026-rye.md'], capture_output=True, text=True).stdout)
+"
+---
+cd .work/ops/op1/staging && python3 -c "
+import markdown
+print(markdown.markdown(open('source-kim2026-rye.md').read())[:200])
+"
+---
+cd .work/ops/op1/staging && python3 -c "import markdown; print(markdown.markdown(open('source-kim2026-rye.md').read())[:200])"
+---
+cd .work/ops/op1/staging && python3 - <<'EOF'
+import markdown
+print(markdown.markdown(open('source-kim2026-rye.md').read())[:200])
+EOF
+---
+cd .work/ops/op1/staging && awk '
+  /^## Traces/ {on=1}
+  !on {print}
+' source-kim2026-rye.md > /tmp/x && mv /tmp/x source-kim2026-rye.md
+---
+cd .work/ops/op1/staging && sed -i '
+s/Teh/The/
+s/adn/and/' source-kim2026-rye.md
+---
+cd .work/ops/op1/staging && npx prettier --write --parser markdown source-kim2026-rye.md
+---
+cd .work/ops/op1/staging && gh pr comment 3 --body "The draft is ready.
+See concept-2026-01-02-proofing.md"
+---
+cd .work/ops/op1/staging && claude -p "Look at the draft.
+Is it neutral?"
+---
+cd .work/ops/op1/staging && llm "One line.
+See a.md"
+---
+cd .work/ops/op1/staging && llm "One line. See a.md"
+---
+cd .work/ops/op1/staging && jq '
+  .update += {"a": "b"} |
+  .skip |= .
+' dispositions.json > /tmp/d.json && cp /tmp/d.json dispositions.json
+---
+mkdir -p .work/audits/a1 && cd .work/audits/a1 && node -e "
+const fs = require('fs');
+fs.writeFileSync('report.md', '# Audit');
+"
+---
+mkdir -p .work/audits/a1 && cd .work/audits/a1 && node -e "const fs = require('fs'); fs.writeFileSync('report.md', '# Audit');"
+---
+./gradlew assembleDebug
+---
+./mvnw package
+---
+./mvnw -q test -Dtest=FooTest
+---
+python3 -c "
+import glob
+for p in glob.glob('.work/ops/*/staging/*.md'):
+    t = open(p).read()
+    open(p, 'w').write(t.replace('Teh', 'The'))
+"
+---
+python3 - <<'EOF'
+from pathlib import Path
+for p in Path('.work/ops').glob('*/staging/*.md'):
+    p.write_text(p.read_text().replace('Teh', 'The'))
+EOF
+---
+python3 - <<'EOF'
+from pathlib import Path
+for p in Path('.').glob('.work/ops/*/staging/*.md'):
+    p.write_text(p.read_text().replace('Teh', 'The'))
+EOF
+---
+python3 - <<'EOF'
+from pathlib import Path
+staging = next(Path('.work/ops').glob('*/staging'))
+(staging / 'concept-2026-12-24-x.md').write_text('# X\n')
+EOF
+---
+python3 - <<'EOF'
+from pathlib import Path
+staging = Path('.work/ops/op1/staging')
+for p in staging.glob('*.md'):
+    p.write_text(p.read_text().replace('Teh', 'The'))
+EOF
+---
+perl -pi -e 's/Teh/The/' .work/ops/*/staging/*.md
+---
+python3 - <<'EOF'
+import json, glob
+p = glob.glob('.work/ops/*/staging/dispositions.json')[0]
+d = json.load(open(p))
+d['skip']['concept-2026-01-02-proofing'] = 'about something else'
+json.dump(d, open(p, 'w'), indent=2)
+EOF
+---
+python3 -I .llm-wiki/llm-wiki.pyz doctor
+---
+python3 -I .llm-wiki/llm-wiki.pyz status
+---
+bash -- sub/none.sh
+---
+echo ls | bash -
+---
+python3 /dev/stdin <<< 'print(open("raw/a.md").read())'
+---
+bash /dev/stdin <<< 'ls raw'
+---
+uv run llm-wiki status
+---
+uv run pytest -q
+---
+uv run --with rich python -c "print(1)"
+---
+poetry run pytest -x
+---
+npx prettier --check src
+---
+npm exec -- eslint src
+---
+npm install typescript tsx
+---
+pip install ipython
+---
+conda run -n env python -c "print(1)"
+---
+git clone https://example.org/r.git /tmp/k1 && cd /tmp/k1 && git log -3 && ls && cat README.md
+---
+STAGING=.work/ops/op1/staging python3 - <<'EOF'
+import os, pathlib
+for page in pathlib.Path(os.environ['STAGING']).glob('*.md'):
+    text = page.read_text()
+    page.write_text(text.replace('Teh ', 'The '))
+EOF
+---
+OUT=/tmp/x.json python3 - <<'EOF'
+import glob, json, os
+names = [n for n in glob.glob('wiki/*.md')]
+json.dump(names, open(os.environ['OUT'], 'w'))
+EOF
+---
+step() { echo "== $1"; bash -c "${*:2}"; }
+step "fix typos" sed -i s/teh/the/ sub/a.md
+---
+echo '#!/bin/bash' > /tmp/s.sh
+[ -n "$DRY_RUN" ] && echo 'exit 0' >> /tmp/s.sh
+echo "sed -i 's/teh/the/' sub/a.md" >> /tmp/s.sh
+bash /tmp/s.sh
+---
+LIST=/tmp/changed
+echo raw/a.md > $LIST
+rm -f $LIST
+echo sub/a.md >> $LIST
+sed -i 's/teh/the/' "$(cat $LIST)"
+---
+dir=raw
+dir=sub file=$dir/a.md
+sed -i 's/teh/the/' "$file"
+---
+printf '%s %s\n' raw/a.md sub/1.md raw/a.md sub/2.md | xargs -n2 cp
+---
+echo raw/a.md sub/x1.md raw/a.md sub/x3.md | xargs -n2 | while read -r a b; do cp "$a" "$b"; done
+---
+files=(sub/n.md wiki/a.md todo.txt)
+files[1]=sub/a.md
+sed -i 's/teh/the/' "${files[@]}"
+---
+mkdir -p /tmp/c && cp wiki/*.md /tmp/c/ && cd /tmp/c && for f in *.md; do sed -n '1,9p' "$f" > "${f%.md}.txt"; done
+---
+mkdir -p /tmp/c && cp wiki/*.md /tmp/c/ && cd /tmp/c && for f in *.md; do sed -n '1,9p' "$f" > "$(basename "$f" .md).txt"; done
+---
+mkdir -p /tmp/c && cp wiki/*.md /tmp/c/ && for f in /tmp/c/*.md; do pandoc "$f" -o "${f%.md}.html"; mv "$f" "${f/.md/.txt}"; done
+---
+D=$(mktemp -d) && cp wiki/*.md $D/ && for f in $D/*.md; do mv "$f" "${f%.md}.txt"; done
+---
+cd .. && find . -name '*.pyc' -delete
+---
+cd .. && find . -name '*.pyc' -not -path './venv/*' -delete
+---
+cd .. && find . \( -name '*.pyc' -o -name '*.pyo' \) -delete
+---
+cd .. && find . -mindepth 1 -maxdepth 1 -name '*.log' -delete
+---
+cd .. && find . -name '__pycache__' -not -path './notes/*' -type d -exec rm -rf {} +
+---
+cd .. && find . -name '.DS_Store' -not -path './.git/*' -print -delete
+---
+cd .. && find . -name '*.md' -not -path './notes/*' -delete
+---
+cd .. && find . -path ./notes -prune -o -name '*.pyc' -print -delete
+---
+cd .. && find . -type f -name '*.tmp' -mtime +7 -delete
+---
+find . -maxdepth 1 -name 'a.md' -delete
+---
+find sub -type f -delete
+---
+find /tmp/x -delete
+---
+npx prettier --write "**/*.+(ts|tsx)"
+---
+npx prettier --write "**/*.{ts,tsx}"
+---
+cd .. && npx eslint '**/*.{js,jsx,ts,tsx}' --fix
+---
+npx prettier --write "src/**/*.md"
+---
+npx run-s "build:*"
+---
+pnpm -r run 'dev:*'
+---
+redis-cli --scan --pattern 'user:*' | head
+---
+aws s3 cp /tmp/x s3://b --recursive --exclude '*' --include '*.png'
+---
+npx prettier --write '.work/ops/*/staging/*.md'
+---
+cd .. && pytest --ignore-glob='notes/*' -q
+---
+npx prettier --check --ignore-path .gitignore src
+---
+npx prettier --write '**/*.ts' '!node_modules/**'
+---
+rg -l 'old_name' sub | xargs sed -i 's/old_name/new_name/g'
+---
+sed -i 's/old/new/g' $(git ls-files sub)
+---
+perl -e 'print "a"'
+---
+php -r 'echo file_get_contents("wiki/index.md");'
+---
+php -r '$f = fopen("wiki/index.md", "r"); echo fgets($f);'
+---
+deno eval 'console.log(Deno.readTextFileSync("wiki/index.md"))'
+---
+php --version
+---
+python3 - <<'EOF'
+d = {}
+d.setdefault("x", []).append("1")
+t = "a"
+t = t + "b"
+t = t + "c"
+open("/tmp/x", "w").write(t)
+EOF
+---
+python3 - <<'EOF'
+import glob
+for p in glob.glob('wiki/*.md'):
+    t = open(p).read()
+    p = p.replace('wiki/', '/tmp/new2/')
+    open(p, 'w').write(t)
+EOF
+---
+python3 - <<'EOF'
+files = ['sub/n.md', 'sub/m.md']
+results = []
+for f in files:
+    text = open(f).read()
+    n = text.count('teh')
+    if n:
+        open(f, 'w').write(text.replace('teh', 'the'))
+    results.append((f, n))
+for f, n in results:
+    print(f'{f}: {n}')
+EOF
+---
+python3 - <<'EOF'
+files = {'sub/n.md': 'N', 'sub/m.md': 'M'}
+for path, title in files.items():
+    body = open(path).read()
+    open(path, 'w').write(f'# {title}\n' + body)
+EOF
+---
+python3 - <<'EOF'
+seen = set()
+for f in ['sub/n.md', 'sub/m.md', 'sub/n.md']:
+    if f in seen:
+        continue
+    seen.add(f)
+    open(f, 'a').write('x')
+for f in seen:
+    print(f)
+EOF
+---
+python3 - <<'EOF'
+from pathlib import Path
+staging = Path('.work/ops/op1/staging')
+live = {p.stem for p in Path('wiki').glob('*.md')}
+for p in staging.glob('*.md'):
+    p.write_text(p.read_text().replace('Teh', 'The'))
+    print(p.name, p.stem in live)
+EOF
+---
+python3 - <<'EOF'
+import glob
+staging = '.work/ops/op1/staging'
+for f in glob.glob('wiki/*.md'):
+    print(f, len(open(f).read()))
+for f in glob.glob(staging + '/*.md'):
+    t = open(f).read()
+    open(f, 'w').write(t.replace('Teh', 'The'))
+EOF
+---
+python3 - <<'EOF'
+from pathlib import Path
+p = Path('wiki/index.md')
+index = p.read_text()
+p = Path('.work/ops/op1/staging/concept-2026-12-24-oven.md')
+p.write_text('# Oven\n\n' + index[:40])
+EOF
+---
+python3 - <<'EOF'
+from pathlib import Path
+def read(p):
+    return Path(p).read_text()
+def write(p, t):
+    Path(p).write_text(t)
+index = read('wiki/index.md')
+write('.work/ops/op1/staging/concept-2026-12-24-oven.md', index[:3])
+EOF
+---
+python3 - <<'EOF'
+d = {}
+d['wiki/a.md'] = 'sub/a.md'
+for k, v in d.items():
+    open(v, 'w').write(open(k).read())
+EOF
+---
+python3 - <<'EOF'
+pairs = [('wiki/a.md', 'sub/a.md')]
+pairs.append(('wiki/b.md', 'sub/b.md'))
+for a, b in pairs:
+    open(b, 'w').write(open(a).read())
+EOF
+---
+python3 - <<'EOF'
+for n, (a, b) in enumerate(zip(['wiki/x.md'], ['sub/x.md'])):
+    open(b, 'w')
+EOF
+---
+python3 - <<'EOF'
+from pathlib import Path
+d = Path('.work/ops/op1/staging')
+texts = {p: p.read_text() for p in d.glob('*.md')}
+for p, t in texts.items():
+    p.write_text(t)
+EOF
+---
+python3 - <<'EOF'
+t = "a"
+t = t + "b"
+t = t + "c"
+t = t + "d"
+out = ""
+out += t
+print(out)
+EOF
+---
+mkdir -p /tmp/rel-1 && ln -sfn /tmp/rel-1 /tmp/current
+echo 'echo hi' > /tmp/current/run.sh
+bash /tmp/rel-1/run.sh
+---
+for x in one two three; do
+cat <<EOF | tee -a /tmp/gen.sh > /dev/null
+f=/tmp/out/$x.md
+touch "\$f"
+EOF
+done
+bash /tmp/gen.sh
+---
+for x in one two three; do
+  echo "p = '/tmp/$x.txt'" >> /tmp/gen.py
+  echo "open(p, 'w').write('x')" >> /tmp/gen.py
+done
+python3 /tmp/gen.py
+---
+npx prettier --write --ignore-unknown sub/a.md
+---
+npx prettier --write --ignore-path .gitignore /tmp/out/a.md
+---
+sudo apt-get install zsh -y
+---
+brew install bash -q
+---
+code python -n
+---
+watch python3 -n
+---
+python3 -e x
+---
+python3 -E -c 'print(1)'
+---
+: > /tmp/list
+for x in $(seq 1 40); do echo "/tmp/out/$x.md" >> /tmp/list; done
+cat /tmp/list | xargs rm -f
+for f in $(cat /tmp/list); do touch $f; done
+---
+find sub -name '*.md' -print0 | xargs -0 sed -i 's/teh/the/'
+---
+printf '%s\0' sub/a.md sub/b.md | xargs -0 rm -f
+---
+echo 'echo hi' > sub/run.sh; find sub -name '*.log' -delete; bash sub/run.sh
+---
+rm -f /tmp/x.sh; echo 'rm raw/a.md' > /tmp/x.sh; rm /tmp/x.sh; echo 'echo hi' >> /tmp/x.sh; bash /tmp/x.sh
+---
+ln -s /usr/bin/batcat ~/.local/bin/bat && ~/.local/bin/bat --version
+---
+mkdir -p ~/.local/bin && ln -sf /usr/bin/batcat ~/.local/bin/bat && ~/.local/bin/bat wiki/a.md
+---
+ln -sf /usr/bin/python3 /tmp/bin/python; /tmp/bin/python --version
+---
+ln -sfn /opt/node-20/bin/node /tmp/bin/node && /tmp/bin/node --version
+---
+split -l 100 sub/big.md sub/part- && echo 'echo hi' > sub/run.sh && split -l 100 sub/big.md sub/part- && bash sub/run.sh
+---
+mkdir -p /tmp/xx; echo 'echo hi' > /tmp/xx/run.sh; cp --parents wiki/a.md /tmp/xx; bash /tmp/xx/run.sh
+---
+for i in one two; do
+cat >> /tmp/big.sh <<EOF
+if [ -d /tmp/$i ]; then
+  echo "there"
+else
+  mkdir -p /tmp/$i
+fi
+EOF
+done
+bash /tmp/big.sh
+---
+for i in one two; do
+  echo "for f in /tmp/$i/*; do" >> /tmp/big.sh
+  echo '  wc -l "$f"' >> /tmp/big.sh
+  echo "done" >> /tmp/big.sh
+done
+bash /tmp/big.sh
+---
+for i in one two; do
+cat >> /tmp/big.sh <<EOF
+show_$i() {
+  echo "$i"
+}
+EOF
+done
+echo "show_one" >> /tmp/big.sh
+bash /tmp/big.sh

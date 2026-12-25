@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+import unicodedata
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from typing import Any
 
 from llm_wiki import yamlio
-from llm_wiki.paths import SYSTEM_PAGES, Vault
-from llm_wiki.schema import SAFE_SLUG
+from llm_wiki.paths import DERIVED_PREFIX, SYSTEM_PAGES, Vault
+from llm_wiki.schema import QUESTION, SAFE_SLUG, TRACES
 
 _FRONTMATTER = re.compile(r"---\n(.*?)(?:^)---(?:\n|\Z)", re.DOTALL | re.MULTILINE)
 _HEADING = re.compile(r"##[ \t]+(.*)")
@@ -28,6 +29,7 @@ _FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)")
 _ESCAPE_OR_CODE_SPAN = re.compile(r"\\.|(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 # Found by its opening alone, so odd text inside a link cannot hide it. The third part is missing if it never closes.
 _WIKILINK = re.compile(r"(!?)\[\[([^\[\]|#\n]*)(\]\]|[|#](?:(?!\[\[|\n\n).)*?\]\])?", re.DOTALL)
+_NOT_WHOLE = "(not a whole link)"
 _ATTACHMENT = re.compile(r"\.(?!md$)[A-Za-z0-9]+$")
 
 
@@ -36,8 +38,21 @@ def link_target(inner: str) -> str:
     return re.split(r"\\?\||#", inner, maxsplit=1)[0].strip()
 
 
-def wikilinks(text: str) -> list[str]:
-    """Return the page each link points to. Links in code, to a heading on the same page and to images do not count."""
+def same_letters(text: str) -> str:
+    """Return a text so that it can be compared: `é` is one character or two, depending on who typed it."""
+    return unicodedata.normalize("NFC", text)
+
+
+def is_same(one: object, other: object) -> bool:
+    """Return whether two values from a frontmatter read the same."""
+    return same_letters(repr(one)) == same_letters(repr(other))
+
+
+def wikilinks(text: str, *, images: bool = False) -> list[str]:
+    """Return the page each link points to. Links in code and to a heading on the same page do not count.
+
+    Pictures and other files that are shown in the page count only if they are asked for.
+    """
     prose = "\n".join(
         _ESCAPE_OR_CODE_SPAN.sub(lambda match: "" if match[1] else match[0], line)
         for line, code in code_lines(text) if not code
@@ -47,10 +62,17 @@ def wikilinks(text: str) -> list[str]:
         target = link_target(name if rest == "]]" else name + rest[:1])
         same_page = not target and rest.startswith("#")
         if not rest:
-            found.append(f"{name.strip()[:80]} (not a whole link)")
-        elif not same_page and not (embed and _ATTACHMENT.search(target)):
+            found.append(f"{name.strip()[:80]} {_NOT_WHOLE}")
+        elif not same_page and (images or not (embed and _ATTACHMENT.search(target))):
             found.append(target)
     return found
+
+
+def on_one_line(text: str) -> str:
+    """Return a line of text so that Markdown takes it for text, also if it starts like a heading or a code block."""
+    if _title(text) is None and not any(code for _, code in code_lines(text)):
+        return text
+    return re.sub(r"#|`|~", lambda match: f"\\{match[0]}", text, count=1)
 
 
 def code_lines(text: str) -> Iterator[tuple[str, bool]]:
@@ -142,7 +164,15 @@ class Page:
 
     @cached_property
     def links(self) -> list[str]:
-        return wikilinks(self.body)
+        """The pages the text links to. The question of an answer is quoted: what somebody typed there is no link."""
+        if not self.slug.startswith(DERIVED_PREFIX):
+            return wikilinks(self.body)
+        lines, quoted = [], False
+        for line, code in code_lines(self.body):
+            title = None if code else _title(line)
+            quoted = quoted if title is None else title == QUESTION
+            lines.append("" if quoted else line)
+        return wikilinks("\n".join(lines))
 
     @cached_property
     def open_code_block(self) -> bool:
@@ -183,6 +213,8 @@ def front_title(text: str) -> str | None:
 
 def parse(slug: str, text: str) -> Page:
     match = _FRONTMATTER.match(text)
+    if match is None and text.startswith("---\r\n"):
+        return Page(slug, text, {}, "", "its lines end as on Windows (CRLF); save it with plain line ends (LF)")
     if match is None:
         return Page(slug, text, {}, "", "no frontmatter: the page must start with a '---' block")
     try:
@@ -221,3 +253,109 @@ def _is_page(vault: Vault, path: Path) -> bool:
 
 def load_all(vault: Vault) -> dict[str, Page]:
     return {slug: decode(slug, path.read_bytes()) for slug, path in files(vault).items()}
+
+
+def _field(name: str) -> re.Pattern[str]:
+    """Match a field of the frontmatter: its value, a comment behind that, and the lines the value goes on in."""
+    value = r"""(?:"(?:\\.|[^"\\\n])*"|'[^'\n]*'|(?<![ \t])#|[^#\n])*?"""
+    # The lines of a value that goes on below its name are indented, or are a list. Comments are nobody's value.
+    return re.compile(rf"^{re.escape(name)}[ \t]*:[ \t]*({value})([ \t]+#.*)?\n"
+                      r"((?:(?:[ \t]*#.*\n)*(?:[ \t]+[^\s#]|-[ \t]).*\n)*)",
+                      re.MULTILINE)
+
+
+def raw_field(text: str, name: str) -> str | None:
+    """Return a field of the frontmatter as it is written, if it stands on one line."""
+    match = _FRONTMATTER.match(text)
+    found = _field(name).search(match[1]) if match else None
+    return found[1].strip() or None if found and not found[3] else None
+
+
+def with_field(text: str, name: str, value: str) -> str:
+    """Return a page with one field of its frontmatter set. `value` is YAML and fits on one line."""
+    match = _FRONTMATTER.match(text)
+    if match is None:
+        return text
+    front, line = match[1], f"{name}: {value}"
+    front, count = _field(name).subn(lambda found: f"{line}{found[2] or ''}\n", front, count=1)
+    front += "" if count else f"{line}\n"
+    return f"---\n{front}{text[match.end(1):]}"
+
+
+def without_field(text: str, name: str) -> str:
+    match = _FRONTMATTER.match(text)
+    return f"---\n{_field(name).sub('', match[1], count=1)}{text[match.end(1):]}" if match else text
+
+
+def _traces_at(text: str) -> tuple[int, list[str], list[int]]:
+    """Return where the body starts, its lines, and the numbers of the lines in its section for traces."""
+    match = _FRONTMATTER.match(text)
+    start = match.end() if match else 0
+    inside, numbers = False, []
+    for number, (content, code) in enumerate(code_lines(text[start:])):
+        title = None if code else _title(content)
+        if title is not None:
+            if inside:
+                break
+            inside = title == TRACES
+        if inside:
+            numbers.append(number)
+    return start, text[start:].split("\n"), numbers
+
+
+def with_trace(text: str, line: str) -> str | None:
+    """Return a page with one more line at the end of its section for traces, or None if it has no place for one."""
+    start, lines, numbers = _traces_at(text)
+    if not numbers:
+        return None
+    last = max((number for number in numbers if lines[number].strip()), default=numbers[0])
+    lines[last + 1:last + 1] = ["", line] if last == numbers[0] else [line]
+    body = "\n".join(lines).rstrip("\n") + "\n"
+    # In a code block that is still open, nobody would see it as a link.
+    return text[:start] + body if (line, False) in code_lines(body) else None
+
+
+@dataclass(frozen=True)
+class Trace:
+    """One entry under the traces: a line, and the indented lines below it."""
+
+    text: str
+    numbers: tuple[int, ...]
+    code: bool = False  # it stands in a code block, where nothing is a link
+
+    @property
+    def targets(self) -> list[str | None]:
+        """Everything it leads to. None is a link that nobody can follow, because it is not whole."""
+        found = [target for target in wikilinks(self.text, images=True) if target]
+        return [None if target.endswith(_NOT_WHOLE) else target for target in found]
+
+
+def traces(text: str) -> list[Trace]:
+    """Return the entries for traces, whatever a person made of them, and also under a heading like `## traces:`."""
+    match = _FRONTMATTER.match(text)
+    body = text[match.end():] if match else text
+    lines = body.split("\n")
+    found: list[list[int]] = []
+    in_code: set[int] = set()
+    inside = first = False
+    for number, (content, code) in enumerate(code_lines(body)):
+        title = None if code else _title(content)
+        if title is not None:
+            inside = title.strip(" \t*_:").casefold() == TRACES.casefold()
+            first = True
+        elif inside and content.strip():
+            in_code |= {number} if code else set()
+            if not first and content[0].isspace():
+                found[-1].append(number)
+            else:
+                found.append([number])
+            first = False
+    return [Trace("\n".join(lines[number].rstrip() for number in entry), tuple(entry), entry[0] in in_code)
+            for entry in found]
+
+
+def without_traces(text: str, dropped: Collection[str]) -> str:
+    """Return a page without the entries for traces that have one of these texts."""
+    drop = {number for entry in traces(text) if entry.text in dropped for number in entry.numbers}
+    start, lines, _ = _traces_at(text)
+    return text[:start] + "\n".join(line for number, line in enumerate(lines) if number not in drop) if drop else text

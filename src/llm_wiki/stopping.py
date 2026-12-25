@@ -16,14 +16,22 @@ class StoppedError(BaseException):
 
 
 @contextmanager
-def stoppable() -> Iterator[None]:
-    """Raise an exception for the signals that ask a program to end. Only the first one counts."""
+def stoppable(*, for_good: bool = False) -> Iterator[None]:
+    """Raise an exception for the signals that ask a program to end. Only the first one counts.
+
+    `for_good`: also after this block, because the program is on its way out then, and a second signal would end it
+    with another exit code.
+    """
     wanted = {number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     # nohup ignores one of them, and that stays.
     before = {number: handler for number, handler in wanted.items()
               if handler in {signal.SIG_DFL, signal.default_int_handler}}
 
+    stopped = False
+
     def stop(number: int, _: object) -> None:
+        nonlocal stopped
+        stopped = True
         global _waiting  # noqa: PLW0603 - there is one program, and signals go to all of it
         for each in before:
             signal.signal(each, signal.SIG_IGN)
@@ -37,7 +45,7 @@ def stoppable() -> Iterator[None]:
     try:
         yield
     finally:
-        for number, handler in before.items():
+        for number, handler in before.items() if not (stopped and for_good) else ():
             signal.signal(number, handler)
 
 

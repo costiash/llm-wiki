@@ -7,14 +7,13 @@ import zipfile
 from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parents[1]
-_MAIN = b"import sys\n\nfrom llm_wiki.cli import main\n\nsys.exit(main())\n"
 
 
 def build() -> bytes:
     """Return a Python zipapp. The same source gives the same bytes on every machine, so nothing in it is packed
     (compression differs between machines) and every file has the same date.
     """
-    files = {"__main__.py": _MAIN}
+    files = {"__main__.py": (PACKAGE / "__main__.py").read_bytes()}
     for path in PACKAGE.rglob("*"):
         if path.is_file() and (path.suffix == ".py" or path.name in {"LICENSE", "README.md"}):
             files[f"{PACKAGE.name}/{path.relative_to(PACKAGE).as_posix()}"] = path.read_bytes()
