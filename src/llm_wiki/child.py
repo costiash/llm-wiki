@@ -65,6 +65,7 @@ class Question:
     model: str
     agent: str | None = None
     effort: str = "medium"
+    tools: tuple[str, ...] = JUDGE_TOOLS
 
 
 def judge(vault: Vault, question: Question, *, seconds: float, signs: Path | None = None) -> Answer:
@@ -125,7 +126,7 @@ def _start(root: Path, question: Question) -> Session:
     command = [
         program(), "-p",
         *(["--agent", question.agent] if question.agent else []),
-        "--tools", ",".join(JUDGE_TOOLS),
+        "--tools", ",".join(question.tools),
         "--strict-mcp-config", "--disallowedTools", "mcp__*",
         "--permission-mode", "dontAsk",
         "--setting-sources", "project",
@@ -163,7 +164,9 @@ def _answer(session: Session, asked: int) -> Answer:
 def settings(root: Path) -> dict[str, object]:
     """Return the settings for every session the tool starts: nothing from outside the wiki, and raw/ is closed."""
     # The exclude list, unlike the rules, takes a backslash in a path for a slash.
-    folders = dict.fromkeys(form for folder in root.parents for form in (folder, Path(str(folder).replace("\\", "/"))))
+    # The home folder, too: a person's own instructions load everywhere.
+    above = [*root.parents, Path.home(), Path.home().resolve()]
+    folders = dict.fromkeys(form for folder in above for form in (folder, Path(str(folder).replace("\\", "/"))))
     excludes = [f"{pattern(folder)}/{name}" for folder in folders for name in _MEMORY_FILES]
     if configured := os.environ.get("CLAUDE_CONFIG_DIR"):
         excludes += [f"{pattern(Path(configured).resolve())}/{name}" for name in ("CLAUDE.md", "rules/**")]

@@ -199,7 +199,7 @@ _YOURS_TO_SAY = "`llm-wiki"
 _UNREADABLE = "it cannot be read off the command what llm-wiki is told to do"
 _ASK_OPTIONS = ("--accept-partial", "--over-balance", "--retry-failed", "--approved", "--rejected-for-good",
                 "--attempts")
-_ASK_COMMANDS = ("baseline", "checkpoint", "adopt")
+_ASK_COMMANDS = ("baseline", "checkpoint", "adopt", "uninstall")
 # What a session of the project may start, and what it can do with raw/.
 _FROM_OUTSIDE = ("init", "upgrade", "uninstall", "doctor", "status", "add", "ask", "queue", "audit")
 _READ_TOOLS = ("Read", "Glob", "Grep")

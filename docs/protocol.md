@@ -22,6 +22,8 @@ A wiki is worked on by several programs at once: a Claude session that writes dr
 | The driver of a batch | the system, which drops its lock when it ends | the lock | the next `batch run` stops what it left running, writes its log entry, and goes on |
 | An operation in a chat | the person; `status` shows it | - | it stays open with its drafts until a person uses `op abandon` |
 | A write | the next command that writes | - | undone, or finished if it was already committed |
+| An install, an upgrade or an uninstall | the next command that writes | - | it is one write, also for the files in the project's `.claude/`, so it is undone like any other. `init` puts the whole wiki in its place first; if it is cut off before the project's side, `doctor` says so and `llm-wiki upgrade` adds it |
+| Taking over an older wiki | `status`, `doctor` or the same `adopt` again | - | the files of the sources come first, each one whole, then the pages and all records in one write. Cut off in between, the same `adopt` goes on: it takes the files that are there already and are the right ones |
 
 ## When is a session lost?
 

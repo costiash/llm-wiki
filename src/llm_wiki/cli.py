@@ -10,6 +10,7 @@ import signal
 import sys
 import traceback
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -38,14 +39,21 @@ from llm_wiki.ask import worker
 from llm_wiki.ask.record import Ask
 from llm_wiki.batch import driver, record, view
 from llm_wiki.errors import RefusedError, WikiError
-from llm_wiki.install import doctor, init
+from llm_wiki.install import adopt, align, doctor, init, observe, uninstall, upgrade
 from llm_wiki.lint import apply, detect, findings, guidance, passes
 from llm_wiki.log import one_line
-from llm_wiki.paths import find_vault, own_vault
+from llm_wiki.paths import Vault, find_vault, own_vault
 
 
 def _init(options: argparse.Namespace) -> None:
-    plan = init.plan(Path.cwd(), folder=options.dir, name=options.name, vault_only=options.vault_only)
+    make = partial(init.plan, Path.cwd(), folder=options.dir, name=options.name, vault_only=options.vault_only)
+    plan, proposal = make(), None
+    if plan.profile:
+        print("\n".join([f"{plan.project}:", *observe.summary(plan.profile), ""]))
+        if not (options.yes or options.no_align) and init.somebody_is_there():
+            proposal = align.talk(plan.profile, name=options.name)
+            plan = make(proposal=proposal)
+            print()
     print(plan)
     if options.dry_run:
         print("Only a plan: nothing was written.")
@@ -53,7 +61,48 @@ def _init(options: argparse.Namespace) -> None:
     if not options.yes:
         init.confirm()
     init.write(plan)
+    if proposal and proposal.sources:
+        print("\nThese could be sources. To add one, use `llm-wiki add <file>`:")
+        print("\n".join(f"  {path}" for path in proposal.sources))
     print(f"\nDone. Check it with: cd {shlex.quote(str(plan.vault))} && .llm-wiki/bin/llm-wiki doctor")
+
+
+def _upgrade(options: argparse.Namespace) -> None:
+    print("\n".join(upgrade.run(state.open_wiki(Path.cwd()), with_project=options.with_project)))
+
+
+def _uninstall(options: argparse.Namespace) -> None:
+    vault = find_vault(Path.cwd())
+    if not options.dry_run:
+        _undo_unfinished(vault)
+    plan = uninstall.plan(vault)
+    print(plan)
+    if options.dry_run:
+        print("Only a plan: nothing was changed.")
+        return
+    if not options.yes:
+        init.confirm(question="Take llm-wiki out?")
+    uninstall.run(plan)
+    print(f"\nDone. To set it up here again, run {plan.way_back}.")
+
+
+def _undo_unfinished(vault: Vault) -> None:
+    """Undo a write that was cut off, before anybody looks at the files."""
+    if tx.unfinished(vault):
+        for result in tx.recover(vault):
+            print(f"llm-wiki: {result}", file=sys.stderr)
+
+
+def _adopt(options: argparse.Namespace) -> None:
+    wiki = state.open_wiki(Path.cwd())
+    if not options.dry_run:
+        _undo_unfinished(wiki.vault)
+    found = adopt.look(wiki, Path(options.folder))
+    if not options.dry_run:
+        adopt.take(wiki, found)
+    print(found)
+    print("Only a plan: nothing was written." if options.dry_run else
+          "Done. `llm-wiki doctor` checks the result, and a lint pass finds what the checks here do not look at.")
 
 
 def _add(options: argparse.Namespace) -> int:
@@ -582,8 +631,18 @@ def _parser() -> argparse.ArgumentParser:
     new.add_argument("--dir", default=init.DEFAULT_FOLDER, metavar="<name>", help="the wiki's folder in the project")
     new.add_argument("--name", metavar="<name>", help="what the wiki is called")
     new.add_argument("--vault-only", action="store_true", help="only the wiki, nothing for the project's sessions")
-    new.add_argument("--yes", action="store_true", help="write the files without asking")
+    new.add_argument("--yes", action="store_true", help="write the files without asking, and send nothing to Claude")
+    new.add_argument("--no-align", action="store_true", help="do not offer to let Claude propose what the wiki is for")
     new.add_argument("--dry-run", action="store_true", help="show the plan and stop")
+    newer = command("upgrade", _upgrade, "bring the files of the tool in this wiki to the version of this command")
+    newer.add_argument("--with-project", action="store_true",
+                       help="also set up the project's side, for a wiki that was made without it")
+    gone = command("uninstall", _uninstall, "take out what the tool wrote; sources, pages and your changes stay")
+    gone.add_argument("--yes", action="store_true", help="do it without asking")
+    gone.add_argument("--dry-run", action="store_true", help="show the plan and stop")
+    old = command("adopt", _adopt, "copy the pages of an older wiki into this one, which has to be empty")
+    old.add_argument("folder", metavar="<folder>", help="the folder of the older wiki; it is only read")
+    old.add_argument("--dry-run", action="store_true", help="say what would be taken over and what not, and stop")
     more = command("add", _add, "copy files or web pages into raw/ as sources")
     more.add_argument("source", nargs="+", metavar="<file or address>")
     more.add_argument("--different", action="store_true",

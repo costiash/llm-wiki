@@ -26,7 +26,7 @@ from pdf_file import BODY, build
 
 from llm_wiki import child, cli, config, log, ops, readers, sources, state, status, validate
 from llm_wiki.errors import RefusedError, WikiError
-from llm_wiki.install import bundle, doctor, files, init
+from llm_wiki.install import bundle, doctor, files, init, upgrade
 from llm_wiki.pages import parse
 from llm_wiki.paths import Vault
 from llm_wiki.state import Wiki
@@ -45,6 +45,9 @@ VAULT_FILES = {
 }
 PROJECT_FILES = {".claude/rules/llm-wiki.md", ".claude/settings.json", ".claude/skills/wiki-audit/SKILL.md",
                  ".claude/skills/wiki-consult/SKILL.md", ".claude/skills/wiki-queue/SKILL.md"}
+# What only a wiki in a project has: what was seen of it, and the lock that was held to write in it.
+BESIDE_FILES = {".llm-wiki/project-profile.json", "wiki/.state/ledger.lock"}
+IN_PROJECT = {"README.md", *PROJECT_FILES, *(f"llm-wiki/{path}" for path in VAULT_FILES | BESIDE_FILES)}
 WELL = child.Question("Well?", {}, "sonnet")
 
 
@@ -60,7 +63,7 @@ def test_a_project_gets_both_sides(project: Path) -> None:
     plan = init.plan(project / "src")
     assert tree(project) == {"README.md"}, "planning wrote something"
     init.write(plan)
-    assert tree(project) == {"README.md", *PROJECT_FILES, *(f"llm-wiki/{path}" for path in VAULT_FILES)}
+    assert tree(project) == IN_PROJECT
     assert all(path in str(plan) for path in [*VAULT_FILES, *PROJECT_FILES])
     assert not list(project.glob(".llm-wiki-new-*"))
 
@@ -78,7 +81,8 @@ def test_vault_only_leaves_the_project_alone(project: Path) -> None:
     (project / ".claude").mkdir()
     (project / ".claude" / "settings.json").write_text("{}")
     init.write(init.plan(project, vault_only=True, folder="wiki notes"))
-    assert tree(project) == {"README.md", ".claude/settings.json", *(f"wiki notes/{path}" for path in VAULT_FILES)}
+    assert tree(project) == {"README.md", ".claude/settings.json", "wiki notes/.llm-wiki/project-profile.json",
+                             *(f"wiki notes/{path}" for path in VAULT_FILES)}
 
 
 def test_where_no_wiki_can_go(project: Path) -> None:
@@ -89,10 +93,6 @@ def test_where_no_wiki_can_go(project: Path) -> None:
             init.plan(folder)
     (home / "plain").mkdir()
     assert init.plan(home / "plain").project == home / "plain", "a home folder in git is not the project"
-    (project / ".claude").mkdir()
-    with pytest.raises(RefusedError, match=r"has a \.claude folder already"):
-        init.plan(project)
-    (project / ".claude").rmdir()
     (project / "llm-wiki").mkdir()
     assert init.plan(project).vault == project / "llm-wiki", "an empty folder is fine"
     (project / "llm-wiki" / "notes.txt").write_text("mine")
@@ -162,18 +162,19 @@ def test_a_failure_leaves_nothing_behind(project: Path, monkeypatch: pytest.Monk
     rename = Path.rename
 
     def fail(self: Path, to: Path) -> Path:
-        if Path(to).name == target:
+        if target in Path(to).parts[-2:]:
             raise OSError(13, "Permission denied")
         return rename(self, to)
 
     monkeypatch.setattr(Path, "rename", fail)
+    monkeypatch.setattr(Path, "replace", fail)
     with pytest.raises(WikiError, match="nothing was written"):
         init.write(plan)
     assert tree(project) == {"README.md"}
     assert sorted(path.name for path in project.iterdir()) == [".git", "README.md"]
 
 
-@pytest.mark.parametrize("moves", [0, 1, 2])
+@pytest.mark.parametrize("moves", range(7))
 def test_an_interrupt_leaves_nothing_behind(project: Path, monkeypatch: pytest.MonkeyPatch, moves: int) -> None:
     plan, rename = init.plan(project), Path.rename
     done: list[Path] = []
@@ -186,32 +187,29 @@ def test_an_interrupt_leaves_nothing_behind(project: Path, monkeypatch: pytest.M
         return to
 
     monkeypatch.setattr(Path, "rename", interrupted)
+    monkeypatch.setattr(Path, "replace", interrupted)
     with pytest.raises(KeyboardInterrupt):
         init.write(plan)
     assert sorted(path.name for path in project.iterdir()) == [".git", "README.md"]
 
 
-def test_init_goes_on_after_a_kill(project: Path) -> None:
-    """The project's side goes first, so a kill between the two leaves only that, and what was being made."""
+def test_after_a_kill_upgrade_goes_on(project: Path) -> None:
+    """The wiki goes first, so a kill between the two leaves a whole wiki, and a record of what is missing."""
     init.write(init.plan(project))
-    shutil.rmtree(project / "llm-wiki")
+    shutil.rmtree(project / ".claude")
     old, new = project / ".llm-wiki-new-old", project / ".llm-wiki-new-new"
     old.mkdir()
     new.mkdir()
     os.utime(old, (1, 1))
+    with pytest.raises(RefusedError, match="llm-wiki upgrade"):
+        init.plan(project)
+    upgrade.run(state.open_wiki(project))
+    assert tree(project) == IN_PROJECT
+    shutil.rmtree(project / "llm-wiki")
+    shutil.rmtree(project / ".claude")
     init.write(init.plan(project))
     assert not old.exists()
     assert new.exists(), "another init may be at work there"
-    new.rmdir()
-    assert tree(project) == {"README.md", *PROJECT_FILES, *(f"llm-wiki/{path}" for path in VAULT_FILES)}
-    shutil.rmtree(project / "llm-wiki")
-    (project / ".claude" / "mine.md").write_text("mine")
-    with pytest.raises(RefusedError, match=r"has a \.claude folder already"):
-        init.plan(project)
-    (project / ".claude" / "mine.md").unlink()
-    (project / ".claude" / "settings.json").write_text("{}")
-    with pytest.raises(RefusedError, match=r"has a \.claude folder already"):
-        init.plan(project)
 
 
 @pytest.mark.parametrize(("number", "code"), [(signal.SIGTERM, 143), (signal.SIGHUP, 129), (signal.SIGINT, 130)])
@@ -242,7 +240,7 @@ def test_a_stop_during_the_clean_up_leaves_nothing_behind(project: Path, monkeyp
     monkeypatch.setattr(shutil, "rmtree", stopped)
     assert cli.main(["init", "--yes"]) == 143
     assert len(stops) == 2
-    assert sorted(path.name for path in project.iterdir()) == [".claude", ".git", "README.md", "llm-wiki"]
+    assert sorted(path.name for path in project.iterdir()) == [".git", "README.md"]
 
 
 def test_nohup_stays(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -267,10 +265,10 @@ def test_somebody_has_to_agree(
     monkeypatch.setattr(sys, "stdin", io.StringIO())
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     for answer in ("", "n", "yes please"):
-        with pytest.raises(RefusedError, match="nothing was written"):
+        with pytest.raises(RefusedError, match="nothing was changed"):
             init.confirm(lambda _, answer=answer: answer)  # type: ignore[misc]
     for error in (KeyboardInterrupt(), EOFError(), UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")):
-        with pytest.raises(RefusedError, match="nothing was written"):
+        with pytest.raises(RefusedError, match="nothing was changed"):
             init.confirm(Mock(side_effect=error))
     init.confirm(lambda _: " Y ")
     assert tree(project) == {"README.md"}
@@ -574,7 +572,6 @@ def test_parts_that_cannot_be_opened(installed: Wiki) -> None:
     if os.geteuid() == 0:
         pytest.fail("run the tests as a normal user: root can open everything")
     vault = installed.vault
-    vault.transactions.mkdir()
     vault.queue.mkdir()
     closed = [vault.derived, vault.log, vault.transactions, vault.queue]
     for path in closed:
@@ -651,7 +648,7 @@ def test_doctor_finds_what_changed(installed: Wiki, tmp_path: Path) -> None:
     for part in ("missing file of the tool: .claude/rules/neutrality.md", "has a new models",
                  "no longer holds these rules, which protect the wiki: Edit(/raw/**), Edit(/wiki/**)",
                  "no longer runs `llm-wiki status --session`", "no longer runs `llm-wiki guard`",
-                 "missing file for the project's sessions: .claude/settings.json",
+                 "settings.json is missing, and it kept the project's sessions from changing the wiki",
                  "Pages the tool did not write: source-kim2021-oats",
                  "Sources changed since they were added: raw/a.md"):
         assert part in problems

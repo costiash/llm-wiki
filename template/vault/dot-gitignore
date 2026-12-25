@@ -6,6 +6,7 @@
 /wiki/.state/.*.tmp
 /.work/
 /.llm-wiki/backup/
+/.llm-wiki/project-profile.json
 
 # Sources that are not text. The ledger, wiki/.state/sources.json, says what belongs here.
 /raw/**/*.[pP][dD][fF]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -12,12 +13,16 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-from llm_wiki import clock, config, state
+from llm_wiki import clock, config, state, tx
 from llm_wiki.errors import RefusedError, WikiError
-from llm_wiki.install import files
+from llm_wiki.install import files, observe
+from llm_wiki.install import project as project_side
+from llm_wiki.install.align import Proposal
 from llm_wiki.install.files import Installation
-from llm_wiki.paths import find_vault
+from llm_wiki.install.project import Side
+from llm_wiki.paths import Vault, find_vault
 
 DEFAULT_FOLDER = "llm-wiki"
 NEW = ".llm-wiki-new-"  # the start of the name of the folder where the files are made
@@ -29,6 +34,8 @@ class Plan:
     project: Path
     folder: str
     installation: Installation
+    side: Side
+    profile: dict[str, Any] | None  # what was seen of the project; None for an empty folder
 
     @property
     def vault(self) -> Path:
@@ -39,14 +46,26 @@ class Plan:
         lines = [f"New wiki in {self.vault} ({count} files):", *(f"  {self.folder}/{path}" for path in
                                                                  sorted(self.installation.vault))]
         if self.installation.project:
-            lines += [f"For Claude sessions in {self.project}:", *(f"  {path}" for path in
-                                                                  sorted(self.installation.project))]
+            lines += [f"For Claude sessions in {self.project}:",
+                      *(f"  {path}" for path in sorted(self.installation.for_project)), *self._entries()]
         else:
             lines.append("Nothing outside that folder.")
         return "\n".join(lines)
 
+    def _entries(self) -> list[str]:
+        """Say what changes in the project's settings file."""
+        if self.side.merged["new"]:
+            return [f"  {files.SETTINGS}"]
+        backup = f"{self.folder}/.llm-wiki/backup/"
+        lines = [f"  {files.SETTINGS}, by adding only these entries ({backup} keeps a copy of the file as it is now):"]
+        added = self.side.merged["lists"]
+        lines += [f"    permissions.deny: {rule}" for rule in added["permissions"]["deny"]]
+        return lines + [f"    hooks.PreToolUse: `llm-wiki guard`, before {group['matcher'].replace('|', ', ')}"
+                        for group in added["hooks"]["PreToolUse"]]
 
-def plan(start: Path, *, folder: str = DEFAULT_FOLDER, name: str | None = None, vault_only: bool = False) -> Plan:
+
+def plan(start: Path, *, folder: str = DEFAULT_FOLDER, name: str | None = None, vault_only: bool = False,
+         proposal: Proposal | None = None) -> Plan:
     """Decide what would be written. Reads only."""
     project = _project(start.resolve())
     folder = unicodedata.normalize("NFC", folder)  # a rule for a name with loose accents would not hold
@@ -60,12 +79,14 @@ def plan(start: Path, *, folder: str = DEFAULT_FOLDER, name: str | None = None, 
     except WikiError:
         inside = None
     if inside is not None:
-        raise RefusedError(f"there is a wiki already: {inside}")
+        raise RefusedError(f"there is a wiki already: {inside}. If files of the tool are missing or old there, use "
+                           "`llm-wiki upgrade`")
     vault = project / folder
     if os.path.lexists(vault) and not (vault.is_dir() and not vault.is_symlink() and not any(vault.iterdir())):
         raise RefusedError(f"{vault} exists already and is not an empty folder; pick another name with --dir")
-    alone = vault_only or not any(path != vault and not path.name.startswith(NEW) for path in project.iterdir())
-    settings = files.settings_text(name or f"{project.name} wiki")
+    is_empty = not any(path != vault and not path.name.startswith(NEW) for path in project.iterdir())
+    about = proposal or Proposal()
+    settings = files.settings_text(about.name or name or f"{project.name} wiki", about.types)
     try:
         options = config.parse(settings)
     except ValueError as error:
@@ -73,25 +94,28 @@ def plan(start: Path, *, folder: str = DEFAULT_FOLDER, name: str | None = None, 
                                                      "Choose another one with --name")
         raise WikiError(f"{given}: {error}") from error
     today = f"{clock.now(options.timezone):%Y-%m-%d}"
-    installation = files.render(settings, folder, today, with_project=not alone)
-    claude = project / ".claude"
-    if not alone and os.path.lexists(claude) and not _is_ours(project, installation):
-        raise RefusedError(f"{project} has a .claude folder already, and this version cannot add to one yet. "
-                           "With --vault-only you get the wiki without the project's side")
-    return Plan(project, folder, installation)
+    installation = files.render(settings, folder, today, with_project=not (vault_only or is_empty), charter={
+        "purpose": about.purpose, "scope": about.scope, "focus_question": about.focus_question})
+    side = project_side.new(Vault(vault), installation)
+    record, profile = side.record, None if is_empty else observe.look(project, without=folder)
+    if profile:
+        seen = state.dump_json(profile)
+        record["profile"] = state.sha256(seen)
+    installation.vault[files.INSTALLED] = files.record(installation, record)
+    if profile:
+        installation.vault[files.PROFILE] = seen
+    return Plan(project, folder, installation, side, profile)
 
 
-def _is_ours(project: Path, installation: Installation) -> bool:
-    """Whether .claude holds exactly what this would write: an init that was killed between its two steps."""
-    there = {path.relative_to(project).as_posix() for path in (project / ".claude").rglob("*") if not path.is_dir()}
-    return there == set(installation.project) and all(
-        state.read_bytes(project / path) == data for path, data in installation.project.items())
+def no_project() -> set[Path]:
+    """Return the folders that are never a project: what is set up there would count for every project below."""
+    home = Path.home().resolve()
+    return {home, *home.parents}
 
 
 def _project(start: Path) -> Path:
     """Return the git repository around this folder, or else the folder itself."""
-    home = Path.home().resolve()
-    forbidden = {home, *home.parents}
+    forbidden = no_project()
     if start in forbidden:
         raise RefusedError(f"{start} is no place for a wiki; make a folder for it, go there and try again")
     # Some people keep their whole home folder in git. That is not the project.
@@ -99,38 +123,46 @@ def _project(start: Path) -> Path:
     return next(around, start)
 
 
-def confirm(ask: Callable[[str], str] = input) -> None:
-    if sys.stdin is None or not sys.stdin.isatty():
-        raise RefusedError("nothing was written: there is nobody to ask. Look at the plan, then run it with --yes")
+def somebody_is_there() -> bool:
+    return sys.stdin is not None and sys.stdin.isatty()
+
+
+def confirm(ask: Callable[[str], str] = input, question: str = "Write these files?") -> None:
+    if not somebody_is_there():
+        raise RefusedError("nothing was changed: there is nobody to ask. Look at the plan, then run it with --yes")
     try:
-        answer = ask("Write these files? [y/N] ")
+        answer = ask(f"{question} [y/N] ")
     except (EOFError, KeyboardInterrupt, UnicodeDecodeError):
         print()
         answer = ""
     if answer.strip().lower() not in {"y", "yes"}:
-        raise RefusedError("nothing was written")
+        raise RefusedError("nothing was changed")
 
 
 def write(plan: Plan) -> None:
-    """Make both sides in a folder beside their place, then move them there. The wiki goes last.
+    """Make the wiki in a folder beside its place and move it there, then write the project's side.
 
-    So a wiki that is there is complete, and after a kill between the two moves the next init goes on.
+    So a wiki that is there is complete. If a kill comes before the project's side, `llm-wiki upgrade` adds it.
     """
     _remove_leftovers(plan.project)
     with _work_folder(plan.project) as folder:
-        new_vault, new_claude = folder / "vault", folder / "project"
-        _fill(new_vault, plan.installation.vault)
-        _fill(new_claude, plan.installation.project)
-        moves = [(new_vault, plan.vault)]
-        if plan.installation.project and not (plan.project / ".claude").exists():
-            moves.insert(0, (new_claude / ".claude", plan.project / ".claude"))
+        new = folder / "vault"
+        mode = stat.S_IMODE(plan.vault.stat().st_mode) if plan.vault.exists() else None
+        _fill(new, plan.installation.vault)
+        if mode is not None:
+            new.chmod(mode)
         try:
-            for new, target in moves:
-                new.rename(target)  # onto nothing, or onto an empty folder
+            new.rename(plan.vault)  # onto nothing, or onto an empty folder
+            if plan.side.changes:
+                with tx.writing(Vault(plan.vault)) as writer:
+                    writer.apply(plan.side.changes)
         except BaseException as error:
-            for new, target in moves:
-                if not new.exists():  # so it was moved, even if the interrupt came right behind that
-                    shutil.rmtree(target)
+            if not new.exists():  # so it was moved, even if the interrupt came right behind that
+                project_side.take_back(plan.project, plan.side)
+                shutil.rmtree(plan.vault)
+                if mode is not None:
+                    plan.vault.mkdir()
+                    plan.vault.chmod(mode)
             if isinstance(error, OSError):
                 raise WikiError(f"cannot write in {plan.project}: {error.strerror}; nothing was written") from error
             raise

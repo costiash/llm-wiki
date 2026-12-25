@@ -45,9 +45,10 @@ class Source:
     # the ledger is in git and the folders on somebody's computer are nobody's business.
     origin: str
     added: str
-    size: int
     sha256: str
-    text_sha256: str
+    # Without these two, `adopt` took the row from the records of an older wiki.
+    size: int | None = None
+    text_sha256: str | None = None
     page_count: int | None = None
     charset: str | None = None
     replaces: str | None = None  # the id of the earlier copy from the same origin
@@ -88,11 +89,12 @@ def parse(vault: Vault, data: bytes | None) -> list[Source]:
         sources = [Source(**row) for row in rows]
     except TypeError as error:
         raise WikiError(f"{vault.sources_ledger} is damaged: {error}") from error
-    text = {"id", "path", "kind", "title", "origin", "added", "sha256", "text_sha256"}
+    text = {"id", "path", "kind", "title", "origin", "added", "sha256"}
     for source in sources:
         for field in fields(source):
             value = getattr(source, field.name)
-            wanted = str if field.name in text else int if field.name == "size" else (str, int, type(None))
+            wanted = (str,) if field.name in text else (int, type(None)) if field.name == "size" else (
+                str, int, type(None))
             if not isinstance(value, wanted):
                 raise WikiError(f"{vault.sources_ledger} is damaged: {field.name} of {source.id!r} is {value!r}")
     try:
@@ -185,7 +187,7 @@ def _open(vault: Vault, item: str) -> _Found:
     inside = None
     if real.is_relative_to(raw):
         inside = f"{vault.raw.name}/{real.relative_to(raw).as_posix()}"
-        if _INSTRUCTIONS.fullmatch(real.name) or any(part.startswith(".") for part in Path(inside).parts):
+        if harmless(inside) != inside:
             raise RefusedError(f"{inside} has a name that programs give a meaning; rename it and add it again")
     elif real.is_relative_to(root):
         raise RefusedError(f"{item} is a file of the wiki itself, and those are never sources")
@@ -236,6 +238,12 @@ def normal_title(title: str) -> str:
     """Return the letters and digits of a title, in any script, so spelling details do not matter."""
     text = unicodedata.normalize("NFKC", title).casefold()
     return " ".join("".join(char if unicodedata.category(char)[0] in "LMN" else " " for char in text).split())
+
+
+def harmless(path: str) -> str:
+    """Return a path in raw/ that no program gives a meaning. For most paths that is the path itself."""
+    *folders, name = [part.lstrip(".") or "source" for part in path.split("/")]
+    return "/".join([*folders, f"source-{name}" if _INSTRUCTIONS.fullmatch(name) else name])
 
 
 def _free_path(vault: Vault, found: _Found, sources: list[Source]) -> str:

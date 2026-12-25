@@ -10,7 +10,7 @@ The purpose and scope of this wiki, and its focus question if it has one:
 
 | Where | Who |
 |---|---|
-| `raw/` | Only `llm-wiki add`. A source never changes after that |
+| `raw/` | Only `llm-wiki add`, or `llm-wiki adopt` in a new wiki. A source never changes after that |
 | `wiki/`: pages, `index.md`, `log.md`, `.state/` | Only the `llm-wiki` tool. It makes the index and the log itself |
 | `CHARTER.md`, `guidance/`, `llm-wiki.yaml` | The people of this wiki. Ask before you change one. Only a lint pass adds a few lines to `guidance/`, through the tool |
 | `.work/` | Drafts go into `.work/ops/<operation>/staging/`, files of an audit into `.work/audits/<audit>/`. The rest is the tool's |

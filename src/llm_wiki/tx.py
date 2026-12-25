@@ -14,6 +14,7 @@ Whoever takes the write lock next undoes an unfinished transaction first.
 
 from __future__ import annotations
 
+import errno
 import shutil
 import stat
 import sys
@@ -38,6 +39,8 @@ class Change:
     # What the caller read and worked from. If the file is different by now, nothing is written.
     before: bytes | None
     after: bytes | None
+    # Of a new file. One that was there keeps the mode it had.
+    mode: int | None = None
 
 
 Changes = dict[Path, Change]
@@ -69,8 +72,8 @@ class Writer:
     def apply(self, changes: Mapping[Path, Change]) -> None:
         """Make all the changes or none, in the order given."""
         for path, change in changes.items():
-            if path.is_symlink():
-                raise RefusedError(f"{path} is a link to another file; nothing was changed")
+            if link := path if path.is_symlink() else _link_on_the_way(self.vault, path):
+                raise RefusedError(f"{link} is a link to another file or folder; nothing was changed")
             _check_unedited(path, change)
         todo = [(path, change) for path, change in changes.items() if change.before != change.after]
         if not todo:
@@ -83,9 +86,9 @@ class Writer:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 _check_unedited(path, change)
                 if change.after is None:
-                    path.replace(folder / f"removed-{number}")
+                    _move(path, folder / f"removed-{number}", folder / "half")
                 else:
-                    (folder / f"after-{number}").replace(path)
+                    _move(folder / f"after-{number}", path, _half(folder, path))
             for parent in {path.parent for path, _ in todo}:
                 state.sync_folder(parent)
             (folder / JOURNAL).unlink()
@@ -102,6 +105,25 @@ class Writer:
         _clear(folder)
 
 
+def _move(path: Path, to: Path, half: Path) -> None:
+    """Move a file, also to another disk: raw/ or the whole wiki can be a link. It is whole there, or not at all."""
+    try:
+        path.replace(to)
+    except OSError as error:
+        if error.errno != errno.EXDEV:
+            raise
+        half.unlink(missing_ok=True)
+        mode = stat.S_IMODE(path.stat().st_mode)
+        state.write_new(half, path.read_bytes(), mode)
+        half.chmod(mode)
+        half.replace(to)
+        path.unlink()
+
+
+def _half(folder: Path, path: Path) -> Path:
+    return path.with_name(f".{folder.name}.half")
+
+
 def _check_unedited(path: Path, change: Change) -> None:
     if state.read_bytes(path) != change.before:
         raise _edited(path)
@@ -116,17 +138,17 @@ def _prepare(vault: Vault, folder: Path, todo: Sequence[tuple[Path, Change]]) ->
     entries = []
     for number, (path, change) in enumerate(todo):
         try:
-            mode = stat.S_IMODE(path.stat().st_mode) if change.before is not None else None
+            mode = stat.S_IMODE(path.stat().st_mode) if change.before is not None else change.mode
         except FileNotFoundError:
             raise _edited(path) from None
-        for name, data in (("before", change.before), ("after", change.after)):
+        for when, data in (("before", change.before), ("after", change.after)):
             if data is not None:
-                copy = folder / f"{name}-{number}"
-                state.write_new(copy, data)
+                copy = folder / f"{when}-{number}"
+                state.write_new(copy, data, 0o666 if mode is None else mode)
                 if mode is not None:
                     copy.chmod(mode)
         entries.append({
-            "path": path.relative_to(vault.root).as_posix(),
+            "path": name(vault, path),
             "before": None if change.before is None else state.sha256(change.before),
             "after": None if change.after is None else state.sha256(change.after),
         })
@@ -134,7 +156,38 @@ def _prepare(vault: Vault, folder: Path, todo: Sequence[tuple[Path, Change]]) ->
     state.sync_folder(vault.transactions)
     state.sync_folder(vault.state)
     # Complete or absent, never half: this makes the transaction one that must be undone after a crash.
-    state.replace_file(folder / JOURNAL, state.dump_json({"files": entries}))
+    state.replace_file(folder / JOURNAL, state.dump_json({
+        "folder": folder.stat().st_ino, "project": vault.root.parent.stat().st_ino, "files": entries}))
+
+
+def name(vault: Vault, path: Path) -> str:
+    """Return the path for the journal. The files for the project's sessions are in the folder around the wiki."""
+    if path.is_relative_to(vault.root):
+        return path.relative_to(vault.root).as_posix()
+    return f"../{path.relative_to(vault.root.parent).as_posix()}"
+
+
+def _link_on_the_way(vault: Vault, path: Path) -> Path | None:
+    """Return a link among the folders that a file is in. Behind it would be files of somebody else.
+
+    Only raw/ may be one, for people who keep their PDFs on another disk.
+    """
+    base = vault.root if path.is_relative_to(vault.root) else vault.root.parent
+    folders = [base / folder for folder in path.relative_to(base).parents]
+    return next((folder for folder in folders if folder not in {base, vault.raw} and folder.is_symlink()), None)
+
+
+def _is_outside(path: PurePosixPath) -> bool:
+    """Whether a journal may not name this file: it is neither in the wiki nor in the project's .claude folder."""
+    parts = path.parts[1:] if path.parts[:2] == ("..", ".claude") else path.parts
+    # Git's own folder can name programs to run, in letters of any size on some systems.
+    return (path.is_absolute() or not parts or ".." in parts or "\0" in str(path)
+            or any(part.lower() == ".git" for part in parts))
+
+
+def _place(vault: Vault, path: PurePosixPath) -> Path:
+    """Return the file that a journal means. If the wiki's folder is a link, `..` would lead somewhere else."""
+    return vault.root.parent.joinpath(*path.parts[1:]) if path.parts[0] == ".." else vault.root / path
 
 
 def _clear(folder: Path) -> None:
@@ -151,14 +204,25 @@ class _Entry(NamedTuple):
     after: str | None
 
 
-def _read_journal(journal: Path) -> list[_Entry]:
+def _read_journal(vault: Vault, journal: Path) -> list[_Entry]:
     try:
-        files = state.load_object(journal)["files"]
+        content = state.load_object(journal)
+        files = content["files"]
         entries = [_Entry(PurePosixPath(file["path"]), file["before"], file["after"]) for file in files]
     except (KeyError, TypeError) as error:
         raise WikiError(f"{journal} is damaged") from error
-    if any(entry.path.is_absolute() or ".." in entry.path.parts or "\0" in str(entry.path) for entry in entries):
+    if any(_is_outside(entry.path) for entry in entries):
         raise WikiError(f"{journal} is damaged: it names a file outside the wiki")
+    # Such a folder can also come with a clone, made up by somebody who means harm. Then it has another number here.
+    if not any(entry.path.parts[0] == ".." for entry in entries):
+        return entries
+    if content.get("folder") != journal.parent.stat().st_ino:
+        raise WikiError(f"{journal} was not written here: it came with a copy of the wiki, and it would change files "
+                        "outside it. Compare those with your last version, then delete "
+                        f"{journal.parent}")
+    if content.get("project") != vault.root.parent.stat().st_ino:
+        raise WikiError(f"an unfinished write also changed a project, and {vault.root.parent} is another one. Run "
+                        "`llm-wiki recover` in the folder of that project")
     return entries
 
 
@@ -168,9 +232,11 @@ def _undo(vault: Vault, folder: Path) -> RolledBack | None:
     if not journal.exists():
         _clear(folder)
         return None
-    entries = _read_journal(journal)
+    entries = _read_journal(vault, journal)
+    for entry in entries:
+        _refuse_elsewhere(vault, entry)
     restored = [str(entry.path) for number, entry in enumerate(entries) if _put_back(vault, folder, number, entry)]
-    for parent in {(vault.root / entry.path).parent for entry in entries}:
+    for parent in {_place(vault, entry.path).parent for entry in entries}:
         if parent.is_dir():
             state.sync_folder(parent)
     # Also names the copies that an earlier, interrupted undo made.
@@ -180,12 +246,27 @@ def _undo(vault: Vault, folder: Path) -> RolledBack | None:
     return RolledBack(folder.name, restored, kept)
 
 
+def _refuse_elsewhere(vault: Vault, entry: _Entry) -> None:
+    """Refuse to undo what is in another place. A journal can come with a clone, made up by somebody who means harm."""
+    path = _place(vault, entry.path)
+    link = _link_on_the_way(vault, path)
+    if link is None and vault.raw.is_symlink() and path.is_relative_to(vault.raw):
+        # Sources are only ever added, so all there is to undo is a file that is just as it was written.
+        is_ours = entry.before is None and _hash(state.read_bytes(path)) in {None, entry.after}
+        link = None if is_ours else vault.raw
+    if link:
+        raise WikiError(f"{link} is a link to another place, and an unfinished write goes there; nothing was undone. "
+                        f"If {path} is as you want it, delete {vault.transactions}")
+
+
 def _put_back(vault: Vault, folder: Path, number: int, entry: _Entry) -> bool:
     """Restore one file if the transaction changed it. Return whether it did."""
-    path = vault.root / entry.path
-    never_touched = ((folder / f"after-{number}").exists() if entry.after is not None
+    path = _place(vault, entry.path)
+    now = _hash(state.read_bytes(path))
+    _half(folder, path).unlink(missing_ok=True)
+    never_touched = ((folder / f"after-{number}").exists() and now != entry.after if entry.after is not None
                      else not (folder / f"removed-{number}").exists())
-    if never_touched or _hash(state.read_bytes(path)) == entry.before:
+    if never_touched or now == entry.before:
         return False
     restoring = folder / f"restoring-{number}"
     if entry.before is not None:
@@ -207,7 +288,7 @@ def _put_back(vault: Vault, folder: Path, number: int, entry: _Entry) -> bool:
     if entry.before is None:
         path.unlink(missing_ok=True)
     else:
-        restoring.replace(path)
+        _move(restoring, path, _half(folder, path))
     return True
 
 
@@ -216,6 +297,8 @@ def _hash(data: bytes | None) -> str | None:
 
 
 def _keep(vault: Vault, transaction: str, path: Path, data: bytes) -> None:
+    if link := _link_on_the_way(vault, vault.conflicts / path.name):
+        raise WikiError(f"{link} is a link to another place, so {path} cannot be kept there; nothing was undone")
     vault.conflicts.mkdir(parents=True, exist_ok=True)
     number = 0
     while True:
@@ -223,7 +306,7 @@ def _keep(vault: Vault, transaction: str, path: Path, data: bytes) -> None:
         copy = vault.conflicts / f"{transaction}-{number}-{path.name[-100:]}"
         existing = state.read_bytes(copy)
         if existing is None:
-            state.replace_file(copy, data)
+            state.replace_file(copy, data, stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600)
         if existing in (None, data):
             return
         number += 1

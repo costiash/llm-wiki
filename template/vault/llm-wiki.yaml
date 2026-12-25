@@ -6,7 +6,7 @@ timezone: local            # or a name such as Europe/Paris
 types:                     # kinds of pages that collect what several sources say; add your own
   - {name: entity,      heading: Entities}
   - {name: methodology, heading: Methodologies}
-  - {name: concept,     heading: Concepts}
+  - {name: concept,     heading: Concepts}{{more_types}}
 baseline: none             # none | declared  (declared: no answers are filed until you sign off the sources)
 models: {author: opus, verifier: sonnet}
 limits: {ask_minutes: 25, ingest_minutes: 60, verify_minutes: 10, ask_parallel: 3}

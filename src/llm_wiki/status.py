@@ -169,7 +169,7 @@ def raw_differences(vault: Vault, *, full: bool) -> list[tuple[str, list[str]]]:
         path = vault.root / source.path
         if not path.is_file():
             missing.append(source.path)
-        elif path.stat().st_size != source.size or (full and _hash(path) != source.sha256):
+        elif path.stat().st_size != (source.size or path.stat().st_size) or (full and _hash(path) != source.sha256):
             changed.append(source.path)
     known = {source.path for source in rows}
     here = (path.relative_to(vault.root) for path in vault.raw.rglob("*") if path.is_file())

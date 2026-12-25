@@ -52,6 +52,14 @@ class Vault:
         return self.tool / "installed.json"
 
     @property
+    def profile(self) -> Path:
+        return self.tool / "project-profile.json"
+
+    @property
+    def backup(self) -> Path:
+        return self.tool / "backup"
+
+    @property
     def raw(self) -> Path:
         return self.root / "raw"
 

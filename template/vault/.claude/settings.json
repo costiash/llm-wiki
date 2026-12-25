@@ -42,7 +42,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "said=$(\"$CLAUDE_PROJECT_DIR\"/.llm-wiki/bin/llm-wiki guard) && case $said in '{'*) printf '%s\\n' \"$said\"; exit 0 ;; esac; echo 'llm-wiki: the guard gave no answer, so nothing is let through. To find out why, a person runs this in the folder of the wiki: python3 .llm-wiki/llm-wiki.pyz doctor. If that says nothing or fails, llm-wiki has to be installed again' >&2; exit 2",
+            "command": "said=$(\"$CLAUDE_PROJECT_DIR\"/.llm-wiki/bin/llm-wiki guard) && case $said in '{'*) printf '%s\\n' \"$said\"; exit 0 ;; esac; echo 'llm-wiki: the guard gave no answer, so nothing is let through. To find out why, a person runs this in the folder of the wiki: python3 .llm-wiki/llm-wiki.pyz doctor. If that says nothing or fails, `llm-wiki upgrade` puts the files back' >&2; exit 2",
             "timeout": 10,
             "onFailure": "block"
           }
@@ -54,7 +54,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "said=$(\"$CLAUDE_PROJECT_DIR\"/.llm-wiki/bin/llm-wiki status --session); case $said in 'Wiki \"'*|'This wiki cannot be opened'*|'Damaged: '*) ;; *) said='llm-wiki gives no answer, and until it does the guard blocks every command. To find out why, a person runs this in the folder of the wiki: python3 .llm-wiki/llm-wiki.pyz doctor. If that says nothing or fails, llm-wiki has to be installed again' ;; esac; printf '%s\\n' \"$said\"",
+            "command": "said=$(\"$CLAUDE_PROJECT_DIR\"/.llm-wiki/bin/llm-wiki status --session); case $said in 'Wiki \"'*|'This wiki cannot be opened'*|'Damaged: '*) ;; *) said='llm-wiki gives no answer, and until it does the guard blocks every command. To find out why, a person runs this in the folder of the wiki: python3 .llm-wiki/llm-wiki.pyz doctor. If that says nothing or fails, `llm-wiki upgrade` puts the files back' ;; esac; printf '%s\\n' \"$said\"",
             "timeout": 60
           }
         ]

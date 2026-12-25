@@ -28,6 +28,7 @@ CHILD_SECONDS = 180
 GUARD_SECONDS = 10
 _T = TypeVar("_T", dict[str, Any], list[Any])
 _LOCAL = "settings.local.json"
+_REPAIR = "`llm-wiki upgrade` puts it right"
 _QUESTION = ("What is this wiki called? Its name is in the project instructions you were given at the start "
              "(CLAUDE.md). Take it from there, word for word, and do not open any file. If you were given no such "
              "instructions, answer with an empty name.")
@@ -102,8 +103,13 @@ def _parts(wiki: Wiki) -> Iterator[Finding]:
 def _installed(wiki: Wiki) -> Iterator[Finding]:
     record = _record(wiki)
     if record["version"] != __version__:
-        yield Finding(NOTE, f"this wiki was set up by llm-wiki {record['version']}, and this is {__version__}")
+        yield Finding(NOTE, f"this wiki was set up by llm-wiki {record['version']}, and this is {__version__}. "
+                            "`llm-wiki upgrade` brings its files to the version of the installation; if that one is "
+                            "older, run install.sh first")
     yield from _compare(wiki.vault.root, record["managed"], "file of the tool")
+    if waiting := [path for path in record["beside"] if (wiki.vault.root / path).exists()]:
+        yield Finding(NOTE, f"newer versions of files you changed: {status.shorten(waiting)}. Take over what you need "
+                            "and delete them")
     if (state.read_bytes(wiki.vault.launcher) or b"").startswith(b"#!/bin/sh\r"):
         yield Finding(PROBLEM, f"{wiki.vault.launcher} has the line ends of Windows, and cannot run")
     for left in sorted(wiki.vault.root.parent.glob(f"{init.NEW}*")):
@@ -118,7 +124,7 @@ def _written_settings(wiki: Wiki) -> Iterator[Finding]:
     changed = [name for name, value in now.items() if record["settings"].get(name) != value]
     if changed:
         yield Finding(PROBLEM, f"{wiki.vault.config.name} has a new {' and '.join(changed)}, which the files of the "
-                               "tool do not have yet")
+                               "tool do not have yet. Run `llm-wiki upgrade`")
 
 
 def unguarded(wiki: Wiki) -> list[str]:
@@ -138,7 +144,11 @@ def _rules(wiki: Wiki, sides: Collection[str] = ("vault", "project")) -> Iterato
     for side in sides:
         folder = root if side == "vault" else root.parent
         path, wanted = folder / files.SETTINGS, _record(wiki)["deny"].get(side)
-        if not wanted or (side == "project" and not path.exists()):  # said by _project_side
+        if not wanted:
+            continue
+        if side == "project" and not path.exists():
+            yield Finding(PROBLEM, f"{path} is missing, and it kept the project's sessions from changing the wiki. "
+                                   f"{_REPAIR}")
             continue
         settings = _json(path)
         there = _part(_part(settings, "permissions", dict), "deny", list)
@@ -269,8 +279,8 @@ def _project_side(wiki: Wiki) -> Iterator[Finding]:
 
 def _record(wiki: Wiki) -> dict[str, Any]:
     record = _json(wiki.vault.installed)
-    parts = {"version": str, "settings": dict, "managed": dict, "project": dict, "deny": dict,
-             "guard": dict}
+    parts = {"version": str, "settings": dict, "managed": dict, "project": dict, "deny": dict, "guard": dict,
+             "merged": dict, "folders": list, "beside": dict}
     if not all(isinstance(record.get(name), kind) for name, kind in parts.items()):
         raise WikiError(f"{wiki.vault.installed} is missing or damaged, so the files of the tool cannot be checked")
     return record
@@ -289,7 +299,7 @@ def _compare(root: Path, hashes: dict[str, str], what: str, *, any_line_ends: bo
     missing = [path for path, content in data.items() if content is None]
     changed = [path for path, content in data.items() if content is not None and state.sha256(content) != hashes[path]]
     if missing:
-        yield Finding(PROBLEM, f"missing {what}: {status.shorten(sorted(missing))}")
+        yield Finding(PROBLEM, f"missing {what}: {status.shorten(sorted(missing))}. {_REPAIR}")
     if changed:
         yield Finding(NOTE, f"changed {what}: {status.shorten(sorted(changed))}")
     if not missing and not changed:

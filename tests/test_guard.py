@@ -339,6 +339,7 @@ sh {TOOL} checkpoint
 {TOOL} checkpoint --affirmed yes
 {TOOL} baseline declare
 {TOOL} adopt /tmp/x
+llm-wiki uninstall --yes
 {TOOL} op abandon --op x --reason y
 {TOOL} op commit --op x --accept-partial
 {TOOL} lint apply --op x --approved 1 2
@@ -761,7 +762,7 @@ def test_the_hook_blocks_if_the_guard_says_nothing(installed: Wiki) -> None:
         launcher.write_text(broken)
         assert answer("ls") == (2, ""), broken
         assert "llm-wiki.pyz doctor" in errors[-1], "a person learns what to do"
-        assert "installed again" in errors[-1], "also if doctor does not run"
+        assert "llm-wiki upgrade" in errors[-1], "also if doctor does not run"
     launcher.unlink()
     assert answer("ls") == (2, "")
 
@@ -769,7 +770,7 @@ def test_the_hook_blocks_if_the_guard_says_nothing(installed: Wiki) -> None:
 def test_a_session_starts_with_a_word_about_a_broken_launcher(installed: Wiki) -> None:
     settings = json.loads(installed.vault.settings.read_text())
     [hook] = settings["hooks"]["SessionStart"][0]["hooks"]
-    for launcher, wanted in ((None, "Sources:"), ("", "llm-wiki.pyz doctor"), ("#!/bin/sh\n", "installed again"),
+    for launcher, wanted in ((None, "Sources:"), ("", "llm-wiki.pyz doctor"), ("#!/bin/sh\n", "llm-wiki upgrade"),
                              ("echo 'kim  tty1  2026-12-24'\n", "llm-wiki.pyz doctor")):
         if launcher is not None:
             installed.vault.launcher.write_text(launcher)
