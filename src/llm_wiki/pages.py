@@ -26,9 +26,22 @@ _ANY_HEADING = re.compile(r" {0,3}#{1,6}(?: |$)")
 _MAX_DEPTH = 100  # nobody nests deeper, and without a limit one long line of markers takes minutes
 # With another backtick behind it, ``` is code within a line and no fence.
 _FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)")
-_ESCAPE_OR_CODE_SPAN = re.compile(r"\\.|(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+# Code can go on in the next line, but not in the next paragraph.
+_ESCAPE_OR_CODE_SPAN = re.compile(r"\\.|(?<!`)(`+)(?!`)((?:[^\n]|\n(?![ \t]*(?:\n|$)))+?)(?<!`)\1(?!`)")
 # Found by its opening alone, so odd text inside a link cannot hide it. The third part is missing if it never closes.
 _WIKILINK = re.compile(r"(!?)\[\[([^\[\]|#\n]*)(\]\]|[|#](?:(?!\[\[|\n\n).)*?\]\])?", re.DOTALL)
+# A link that counts, with its text.
+WHOLE_LINK = re.compile(r"\[\[[^\[\]|#\n]*(?:[|#](?:(?!\[\[|\n\n).)*?)?\]\]", re.DOTALL)
+# What a program that shows a page can leave out: comments of Obsidian, and HTML by the rules of CommonMark. That is
+# whole tags, and what begins a block of it at the start of a line. `a<b` is none.
+_ATTRIBUTE = r"""\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?"""
+_BLOCKS = ("address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div"
+           "|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link"
+           "|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table"
+           "|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul")
+HIDES = re.compile(
+    rf"""<!--|<\?|<!(?=[A-Za-z\[])|%%|<[A-Za-z][A-Za-z0-9-]*(?:{_ATTRIBUTE})*\s*/?>|</[A-Za-z][A-Za-z0-9-]*\s*>"""
+    rf"""|^[ \t>*+\d.)-]*</?(?:{_BLOCKS})(?=[\s/>]|$)""", re.IGNORECASE | re.MULTILINE)
 NOT_UTF8 = "not UTF-8 text"
 _WITH_LINKS = {"sources", "derived_citations", "supersedes"}
 NOT_WHOLE = "(not a whole link)"
@@ -125,8 +138,25 @@ def _spoken(slug: str) -> str:
     return topic(slug).replace("-", " ") if topic(slug) != slug else slug
 
 
+def without_code(line: str) -> str:
+    """Return text without its code spans and without signs that a backslash makes plain."""
+    return _ESCAPE_OR_CODE_SPAN.sub(" ", line)
+
+
+def as_read(text: str) -> str:
+    """Return text without its code spans, and with the letters that stand behind a backslash. Brackets stay out."""
+    return _ESCAPE_OR_CODE_SPAN.sub(lambda match: " " if match[1] or match[0][1] in "[]" else match[0][1], text)
+
+
+def code_spans(line: str) -> list[str]:
+    return [span[2] for span in _ESCAPE_OR_CODE_SPAN.finditer(line) if span[1]]
+
+
 def on_one_line(text: str) -> str:
     """Return a line of text so that Markdown takes it for text, also if it starts like a heading or a code block."""
+    if HIDES.search(without_code(text)):  # it would take the answer below it along
+        text = re.sub(r"(\\.)|(<)(?=[!?/A-Za-z])|(%)(?=%)", lambda match: match[1] or (
+            "\\<" if match[2] else "%\\"), text)
     if title_of(text) is None and not any(code for _, code in code_lines(text)):
         return text
     return re.sub(r"#|`|~", lambda match: f"\\{match[0]}", text, count=1)

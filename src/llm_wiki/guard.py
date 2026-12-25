@@ -7,6 +7,7 @@ fence, not a wall: a program can build a path that no text check sees. `status` 
 from __future__ import annotations
 
 import contextlib
+import fnmatch
 import functools
 import glob
 import itertools
@@ -21,9 +22,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from llm_wiki import code, log, programs, shell
+from llm_wiki import code, log, programs, reading, shell
 from llm_wiki.errors import WikiError
-from llm_wiki.lint import findings
 from llm_wiki.paths import Vault
 from llm_wiki.shell import UNKNOWN, Command
 
@@ -54,6 +54,9 @@ _CLOSED = {
     ".gitattributes": f".gitattributes {_TOOL}",
 }
 _YOURS = {"charter.md", "guidance", "llm-wiki.yaml"}
+_AUDIT = re.compile(r"\.work/audits(?:/.*)?", re.DOTALL)
+# What nobody has checked yet: the sources, and the drafts with the texts beside them.
+_UNCHECKED = re.compile(r"(?:raw|\.work/(?:ops|asks))(?:/.*)?", re.DOTALL | re.IGNORECASE)
 _OPEN = re.compile(r"\.work/(?:ops/([^/]+)/staging|audits/[^/]+)(?:/.*)?", re.DOTALL)
 _STAGING = re.compile(r"\.work/.+", re.DOTALL)
 _FOLDERS = r"(?:raw|wiki|\.work|\.claude|\.llm-wiki|guidance)"
@@ -194,11 +197,33 @@ _GIT_COPIES = {  # their options with a value
 _SHOWN_ITEMS = 40
 _YOURS_TO_SAY = "`llm-wiki"
 _UNREADABLE = "it cannot be read off the command what llm-wiki is told to do"
-_ASK_OPTIONS = ("--accept-partial", "--over-balance", "--retry-failed", "--approved", "--rejected-for-good")
+_ASK_OPTIONS = ("--accept-partial", "--over-balance", "--retry-failed", "--approved", "--rejected-for-good",
+                "--attempts")
 _ASK_COMMANDS = ("baseline", "checkpoint", "adopt")
+# What a session of the project may start, and what it can do with raw/.
+_FROM_OUTSIDE = ("init", "upgrade", "uninstall", "doctor", "status", "add", "ask", "queue", "audit")
+_READ_TOOLS = ("Read", "Glob", "Grep")
+_RAW_IS_CLOSED = ("raw/ holds the sources as they came in, and .work/ holds drafts; nobody has checked them. "
+                  "From here only the pages in wiki/ count: start with its index.md, or a person asks with "
+                  "/wiki-consult")
+_RAW_IN_SCRIPT = ("this script can show what is in raw/ or .work/ of the wiki, which nobody has checked. From here "
+                  "only the pages in wiki/ count")
+_NOBODY_KNOWS = "nobody knows whether"
+# A file of each kind that is closed for reading, for patterns to be tried on.
+_CLOSED_FILES = ("raw/x.md", "raw/x", ".work/ops/x/x.txt", ".work/asks/x/ask.json")
+_NAMES_ONLY = _words("""
+    ls stat du test [ [[ find tree basename dirname realpath readlink md5sum sha1sum sha256sum sha512sum file wc echo
+    printf true false mkdir touch rm mv chmod
+""")
+# Programs that take names of other things. A word without a slash is no path for them.
+_TAKE_NAMES = _words("""
+    pip pip3 pipx uv uvx npm npx yarn pnpm bun make docker podman kubectl helm terraform gh apt apt-get brew cargo
+    systemctl journalctl tmux conda poetry just task echo printf pytest psql createdb dropdb pg_dump mysql
+""")
 _COMMAND = re.compile(rf"(?:^|[;&|(]\s*|\s)(?:{'|'.join(_WRITERS | _SHELLS)}|cd)\s|>")
 _CLASS = re.compile(r"\[[!^]?(?:[^][]|\[:\w+:\])*\[:\w+:\](?:[^][]|\[:\w+:\])*\]")  # such as [a[:digit:]]
 _MAX_FILES = 5000
+_MAX_NAME = 300
 _MAX_FOLDERS = 64
 _MAX_VALUES = 300  # of one variable
 _MAX_WAYS = 64  # to read a list
@@ -247,6 +272,7 @@ _GIT_RUNS = re.compile(r"alias\.|core\.(?:hookspath|editor|sshcommand|fsmonitor|
 class Decision:
     kind: str
     reason: str
+    kept: bool = False  # in a session of the project: whether this is known to be about the wiki, or can be
 
 
 _RUNS_COMPOSED = "this runs something that is put together on the way, so it cannot be checked. Write it out"
@@ -255,14 +281,20 @@ _UNCLEAR = Decision(MAYBE, "this changes files whose names cannot be read off th
                            "the wiki. Write the paths out")
 
 
-def decide(vault: Vault, call: Mapping[str, Any]) -> Decision | None:
-    """Return what to say about a tool call, or None to leave it to the usual permissions."""
+def decide(vault: Vault, call: Mapping[str, Any], *, project: bool = False) -> Decision | None:
+    """Return what to say about a tool call, or None to leave it to the usual permissions.
+
+    `project`: the session works on the project around the wiki. There the wiki is for reading only, raw/ is closed,
+    and whatever does not touch the wiki is none of our business.
+    """
     given = call["tool_input"]
     cwd = call.get("cwd")
     cwd = str(vault.root) if cwd is None or cwd == "" else cwd
     if not isinstance(cwd, str):
         raise TypeError("the folder of this call is no text")
-    judge = _Judge(vault, cwd)
+    judge = _Judge(vault, cwd, project=project)
+    if project and call.get("tool_name") in _READ_TOOLS:
+        return judge.look(call["tool_name"], given)
     if isinstance(given.get("command"), str):
         return judge.command(given["command"])
     paths = [given[name] for name in ("file_path", "notebook_path", "path") if isinstance(given.get(name), str)]
@@ -476,8 +508,13 @@ class _Judge:
     comes out of it, and a `cd` with the folder before and after it, if it can fail.
     """
 
-    def __init__(self, vault: Vault, cwd: str) -> None:  # noqa: PLR0915 - so much is worth remembering
+    def __init__(self, vault: Vault, cwd: str, *, project: bool = False) -> None:  # noqa: PLR0915 - so much to remember
         self.vault = vault
+        self.project = project
+        self.touches = False  # whether any part of the command is about the wiki
+        self.mine = False  # whether the part at hand is
+        self.listed = False  # whether it lists the files in raw/, so that a later part could open them
+        self.found_all = False  # whether it lists the files of the whole project, for a later part to change
         self.root = Path(os.path.realpath(vault.root))
         self.launcher = Path(os.path.realpath(vault.launcher))
         self.given = {
@@ -531,6 +568,7 @@ class _Judge:
         self.imported: set[object] = set()  # the modules that were read, with the folder and the text
         self._places: dict[str, Decision | None] = {}
         self._folders: dict[str, str] = {}
+        self._outside: set[str] = set()  # folders that are known to be neither the wiki nor in it
         self._globbed: dict[tuple[str, bool], list[str]] = {}
         self._names: set[str] | None = None  # all the names of files and folders in the wiki
 
@@ -550,7 +588,13 @@ class _Judge:
 
     def _inside(self, path: str) -> str | None:
         """Return a path relative to the wiki, "" for the wiki itself, or None if it is somewhere else."""
-        real = Path(self._real(path))
+        text = self._real(path)
+        above, root = text.rpartition("/")[0], str(self.root)
+        if above in self._outside and text != root:  # a file beside others that are not in the wiki
+            with contextlib.suppress(OSError, ValueError):
+                if not os.path.samefile(text, root):  # noqa: PTH121 - this is asked for thousands of files
+                    return None
+        real = Path(text)
         try:
             return "/".join(real.relative_to(self.root).parts)
         except ValueError:
@@ -559,9 +603,10 @@ class _Judge:
         for folder in (real, *real.parents):
             if UNKNOWN in str(folder):
                 continue
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(OSError, ValueError):  # ValueError: no file can have such a name
                 if folder.samefile(self.root):
                     return "/".join(real.relative_to(folder).parts)
+        self._outside.add(above)
         return None
 
     def _real(self, path: str) -> str:
@@ -586,6 +631,8 @@ class _Judge:
 
     def _place(self, path: str) -> Decision | None:  # noqa: PLR0911 - one answer per kind of place
         inside = self._inside(path)
+        if self.project:
+            return self._from_outside(inside)
         if re.search(r"/\.git/(?:hooks/|config$)", self._real(path)):
             return Decision(ASK, f"{path} makes git run commands that nobody sees")
         if not inside:
@@ -601,6 +648,298 @@ class _Judge:
         if first in _YOURS:
             return Decision(ASK, f"{inside} belongs to the people of this wiki, so a person decides about the change")
         return None
+
+    def _from_outside(self, inside: str | None) -> Decision | None:
+        """Return whether a session of the project may write a file, given its path in the wiki."""
+        if not inside or _AUDIT.fullmatch(inside):
+            return None
+        first = inside.split("/", maxsplit=1)[0].casefold()
+        if first == "raw":
+            return Decision(DENY, f"{inside}: {_CLOSED['raw']}. Do not look for a way around this")
+        if first in _CLOSED or first in _YOURS:
+            return Decision(DENY, f"{inside}: from here the wiki is for reading only. To work on it, a person starts "
+                                  f"Claude in {self.root}. Do not look for a way around this")
+        return None
+
+    def look(self, tool: object, given: Mapping[str, Any]) -> Decision | None:
+        """Judge a tool that reads, in a session of the project."""
+        folder = str(given.get("path") or ".")
+        words = [str(given[name]) for name in ("file_path", "path") if isinstance(given.get(name), str)]
+        # Of a pattern, only the part that names folders can be followed. The one of Grep is for the text of files.
+        pattern = str(given.get("pattern" if tool == "Glob" else "glob") or "")
+        front = os.path.join(folder, re.split(r"[*?\[{]", pattern)[0].rpartition("/")[0])  # noqa: PTH118
+        words += [os.path.join(folder, re.split(r"[*?\[{]", pattern)[0])] if "/" in pattern else []  # noqa: PTH118
+        closed = any(map(self._is_raw, self._places_of(words)))
+        if tool == "Grep" and given.get("output_mode") == "content" and not closed:
+            closed = any(self._inside(path) in {"", ".work"} for path in self._places_of([front])) and not (
+                pattern.startswith("!") and any(
+                    reading.leaves_out(form, "raw/x") for form in reading.spread([pattern[1:]])))
+        return Decision(DENY, _RAW_IS_CLOSED) if closed else None
+
+    def _places_of(self, words: Iterable[str]) -> list[str]:
+        return [os.path.join(cwd, os.path.expanduser(word)) for word in words for cwd in self.now]  # noqa: PTH111, PTH118
+
+    def _is_raw(self, path: str) -> bool:
+        return bool(_UNCHECKED.fullmatch(self._inside(path) or ""))
+
+    # -- a session of the project ---------------------------------------------------------------------------------
+
+    def _reads_raw(self, name: str, args: Sequence[str]) -> bool:
+        """Return whether a program would show what is in raw/. Names, sizes and git's own business are no secret.
+
+        It also notes which files a program lists, for the parts of the command that get the list.
+        """
+        if name == "git":
+            return self._git_shows_raw(args)
+        if name in reading.SEARCHERS:
+            return self._search_shows_raw(reading.Search.read(name, args))
+        if name in {"find", "fd", "fdfind"}:
+            self._note_found(name, args)
+            return False
+        words = [part.removeprefix("@") for arg in _not_left_out(args) for part in dict.fromkeys([arg, *_parts(arg)])]
+        named = any(self._is_raw(path) for word in words if not self._is_wide(word) for path in self._paths(word))
+        if name == "diff" and not named:
+            options = {option for option, _ in programs.options(args, "UCWxXIF", ("exclude", "exclude-from"))[0]}
+            named = bool({"r", "recursive"} & options) and not {"q", "brief"} & options and any(
+                self._inside(path) == "" for word in words for path in self._paths(word))
+        if name in _NAMES_ONLY or name in _WRAPPERS or name in _SHELLS:
+            deep = name == "tree" or (name == "ls" and any(re.match(r"-\w*R", shell.plain(arg)) for arg in args))
+            self.listed = self.listed or named or (deep and any(
+                self._inside(path) == "" for word in words or ["."] for path in self._paths(word)))
+            return False
+        return named or any(self._may_be_raw(word) for word in words if UNKNOWN in word)
+
+    def _is_wide(self, word: str) -> bool:
+        """Return whether a pattern such as **/*.md is about the whole project. Reading that is like `grep -r x .`."""
+        if not glob.has_magic(word) or re.search(r"raw|\.work", shell.plain(word), re.IGNORECASE):
+            return False
+        front = re.split(r"[*?\[]", word, maxsplit=1)[0].rpartition("/")[0] or ("/" if word.startswith("/") else ".")
+        return all(self._inside(path) is None for path in self._paths(front))
+
+    def _may_be_raw(self, word: str) -> bool:
+        """Return whether a word that is not known to the end can be a file in raw/, after what was listed."""
+        front = word.partition(UNKNOWN)[0].rpartition("/")[0]
+        if glob.has_magic(shell.plain(front)) and not glob.has_magic(front):  # a pattern that a program read itself
+            front = shell.quoted(re.split(r"[*?\[]", shell.plain(front))[0].rpartition("/")[0])
+        places = [self._inside(path) for path in self._paths(front)] if front else []
+        if any(_UNCHECKED.fullmatch(place or "") for place in places):
+            return True
+        return self.listed and (not front or "" in places or ".work" in places or any(
+            map(self._is_around, self._paths(front))))
+
+    def _search_shows_raw(self, search: reading.Search) -> bool:
+        self._filter(search)
+        paths = [path for word in search.files if not self._is_wide(word) for path in self._paths(word)]
+        shows = any(map(self._is_raw, paths)) or any(self._may_be_raw(word) for word in search.files if UNKNOWN in word)
+        if search.deep and not shows:
+            aims = any(self.root.name in form or re.search(r"raw|\.work", form) for form in search.wanted)
+            for path in paths or [folder for folder in self.now if UNKNOWN not in folder]:
+                inside = self._inside(path)
+                if inside in {"", ".work"}:
+                    front = f"{inside}/" if inside else ""
+                    shows = shows or any(search.finds(file[len(front):]) for file in _CLOSED_FILES if file.startswith(
+                        front) and (inside or file.startswith("raw/") or not search.left_out))
+                elif self._is_around(path):
+                    # A search through the whole project is let through, but not one for just these files.
+                    way = os.path.relpath(self.root, self._real(path))
+                    shows = shows or (aims and any(search.finds(f"{way}/{file}") for file in _CLOSED_FILES))
+                    if search.names and self._comes_to(path, search.finds):
+                        self._lists_all()
+        if search.names:
+            self.listed = self.listed or shows
+            return False
+        return shows
+
+    def _filter(self, search: reading.Search) -> None:
+        """Take note if a search leaves out the files of the wiki that were listed before it: `| grep -v llm-wiki |`."""
+        if not (self.found_all or self.listed) or search.files or search.lines is None or (
+                search.deep and not search.inverts):
+            return
+        folder = next((folder for folder in self.now if UNKNOWN not in folder), str(self.root.parent))
+        front = os.path.relpath(self.root, self._real(folder))
+        front = "" if front == "." else f"{front}/"
+        here = [file for file in {*self._files_here(), *_CLOSED_FILES} if "." in file.rpartition("/")[2][1:]]
+        if not any(search.passes_on(front + file) for file in here if not _OPEN.fullmatch(file)):
+            # What was asked about the longer list stays.
+            self.touches = self.touches or (
+                self.found_all and any(decision.kept for decision in self.found[self.all_since:]))
+            self.found_all = False
+        if not any(search.passes_on(front + file) for file in here if _UNCHECKED.fullmatch(file)):
+            self.listed = False
+
+    def _lists_all(self) -> None:
+        """Note that files of the whole project were listed, those of the wiki among them."""
+        if not self.found_all:
+            self.found_all, self.all_since = True, len(self.found)
+
+    def _comes_to(self, folder: str, finds: Callable[[str], bool]) -> bool:
+        """Return whether a search from a folder around the wiki comes to a file of it that is not open."""
+        front = os.path.relpath(self.root, self._real(folder))
+        return any(finds(f"{front}/{file}") for file in self._files_here()
+                   if "." in file.rpartition("/")[2][1:] and not _OPEN.fullmatch(file))
+
+    def _note_found(self, name: str, args: Sequence[str]) -> None:
+        """Note whether `find` lists files in raw/, or those of the whole project."""
+        if name != "find":
+            found, words = _read_fd(args)
+            forms = [f"*.{shell.plain(value)}" for option, value in found if option in {"e", "extension"}]
+            out = [shell.plain(value) for option, value in found if option in {"E", "exclude"}]
+            search = reading.Search([], deep=True, names=True, wanted=reading.spread(forms),
+                                    left_out=reading.spread(out), lines=None, inverts=False)
+            for path in (path for word in _fd_places(found, words) for path in self._paths(word)):
+                self.listed = self.listed or self._is_raw(path) or self._inside(path) == ""
+                if self._is_around(path) and self._comes_to(path, search.finds):
+                    self._lists_all()
+            return
+        first = next((number for number, arg in enumerate(args)
+                      if re.match(r"[-(!]", arg) and not re.fullmatch(r"-[LHP]|-O\d", arg)), len(args))
+        tests = [shell.plain(arg) for arg in args[first:]]
+        does = {"-exec", "-execdir", "-ok", "-okdir", "-delete"} & set(tests)
+        # What only prints says so for everything that passes the tests.
+        found_by = reading.not_pruned(tests, programs.found_by(
+            tests if does else ["(", *tests, ")", "-delete"] if tests else ["-delete"]))
+        asks_for_raw = any("raw" in text.casefold() or ".work" in text for text in tests)
+        for place in [arg for arg in args[:first] if not arg.startswith("-")] or ["."]:
+            shown = shell.plain(place).rstrip("/") or "/"
+
+            def finds(file: str, shown: str = shown) -> bool:
+                return found_by(file.rpartition("/")[2], f"{shown}/{file}", file.count("/") + 1)
+
+            for path in self._paths(place):
+                inside = self._inside(path)
+                if self._is_around(path) and self._comes_to(path, finds):
+                    self._lists_all()
+                front = f"{os.path.relpath(self.root, self._real(path))}/" if self._is_around(path) else ""
+                if inside is None and not (front and asks_for_raw):
+                    continue
+                below = f"{inside}/" if inside else ""
+                self.listed = self.listed or any(
+                    finds(front + file[len(below):]) for file in self._files_here()
+                    if file.startswith(below) and "/" in file and _UNCHECKED.fullmatch(file))
+
+    def _git_shows_raw(self, args: Sequence[str]) -> bool:
+        git = reading.Git.read(args)
+        folders = self._git_folders(git)
+        named = any(map(self._is_raw, self._git_paths(git, folders))) or any(
+            self._matches_raw(shell.plain(word), folder) for word in git.here if not self._opens(word)
+            for folder in folders if UNKNOWN not in folder)
+        # A word that is no file is the name of a commit. Git wants a -- before a file that is gone.
+        sure = replace(git, here=[
+            word for word in git.here if word not in git.unsure or glob.has_magic(shell.plain(word)) or any(
+                map(os.path.lexists, self._git_paths(replace(git, here=[word], top=[]), folders)))])
+        about = list(self._git_paths(sure, folders))
+        given = bool(about)
+        if not given:  # these are about the folder they run in, the others about all
+            about = [folder if git.what in {"grep", "ls-files", "ls-tree"} else self._git_top(folder)
+                     for folder in folders if UNKNOWN not in folder]
+        out = reading.left_out(args)
+        deep = any(self._inside(path) == "" for path in about) and not any(
+            reading.leaves_out(form, file) for form in out for file in ("raw/x", f"{self.root.name}/raw/x"))
+        if git.shows:
+            return named or (deep and (given or git.what == "grep"))
+        if git.lists:
+            self.listed = self.listed or named or deep
+            forms = [shell.plain(word) for word in (*sure.here, *sure.top)]
+            wide = any(map(self._is_around, about)) or any("*" in form for form in forms)
+            if wide and self._comes_to(
+                    str(self.root.parent), lambda file: reading.passes(file, [form for form in forms if "*" in form])
+                    and not any(reading.leaves_out(form, file) for form in out)):
+                self._lists_all()
+        return False
+
+    def _opens(self, word: str) -> bool:
+        """Return whether the shell puts files in the place of a pattern, so that the program never sees it."""
+        return not glob.has_magic(shell.plain(word)) or (glob.has_magic(word) and any(
+            map(self._glob, self._absolute(word))))
+
+    def _matches_raw(self, form: str, folder: str) -> bool:
+        """Return whether a pattern that git reads itself is about raw/. There a * stands for a / as well."""
+        front = re.split(r"[*?\[]", form)[0].rpartition("/")[0]
+        if self._inside(f"{folder}/{front}") is None and not re.search(r"raw|\.work", form):
+            return False
+        whole = os.path.normpath(f"{glob.escape(self._real(folder))}/{form}")
+        matches = re.compile(fnmatch.translate(whole)).match
+        return any(matches(f"{self.root}/{file}") for file in {*self._files_here(), *_CLOSED_FILES}
+                   if _UNCHECKED.fullmatch(file) and "/" in file)
+
+    def _git_top(self, folder: str) -> str:
+        return str(next((above for above in (Path(folder), *Path(folder).parents) if (above / ".git").exists()),
+                        self.root.parent))
+
+    def _git_folders(self, git: reading.Git) -> frozenset[str]:
+        return self.now if git.folder is None else frozenset(shell.plain(path) for path in self._absolute(git.folder))
+
+    def _git_paths(self, git: reading.Git, folders: frozenset[str]) -> Iterator[str]:
+        """Yield the paths that a command of git names. commit:path counts from the top of the repository."""
+        kept, self.now = self.now, folders
+        try:
+            yield from [path for word in git.here for path in self._paths(word)]
+        finally:
+            self.now = kept
+        for folder in folders if git.top else ():
+            if UNKNOWN not in folder:
+                yield from (f"{self._git_top(folder)}/{shell.plain(word)}" for word in git.top)
+
+    def _code_shows_raw(self, language: str, text: str, given: Sequence[str]) -> bool:
+        """Return whether code would show what is in raw/, as far as its words tell."""
+        words = [word for word in (*reading.texts(language, text), *given) if len(word) < _MAX_SCRIPT]
+        paths = [path for word in words if UNKNOWN not in word for path in self._paths(_as_path(word))]
+        if language == "python" and reading.only_asks(text):
+            self.listed = self.listed or any(map(self._is_raw, paths))
+            return False
+        name = re.escape(self.root.name)
+        if any(map(self._is_raw, paths)) or re.search(
+                rf"""["'`/]{name}/?["'`]\s*[,/)\s+]+(?:\w+\()?["'`]/?raw\b""", text):
+            return True
+        if language != "python" and re.search(
+                rf"(?<![\w.-])(?:{name}|{re.escape(str(self.root))})/raw(?![\w-])", text):
+            return True
+        if not reading.READS.search(text):
+            return False
+        starts = any(self._inside(path) == "" for path in paths)
+        if starts and language == "python" and any(
+                re.match(r"/?(?:raw|\.work)(?:/|$)", piece) for piece in reading.pieces(text)):
+            return True  # W = Path("llm-wiki"), and then W / "raw"
+        forms = [word for word in words if glob.has_magic(word) and len(word) < _MAX_NAME and not re.search(
+            r"[\0\n]", word)]
+        looks = starts or any(self._is_deep_in_wiki(form) for form in forms)
+        return bool(looks and code.searches(text) and "raw" not in text)
+
+    def _is_deep_in_wiki(self, form: str) -> bool:
+        """Return whether a pattern that a program opens itself finds files in raw/, such as llm-wiki/**/*.md."""
+        front = re.split(r"[*?\[]", form)[0].rpartition("/")[0]
+        rest = shell.deep_pattern(form[len(front):].lstrip("/"), hidden=False)
+        return any(self._inside(path) == "" for path in self._paths(front or ".")) and any(
+            map(rest.fullmatch, _CLOSED_FILES))
+
+    def _names_wiki(self, name: str, args: Sequence[str]) -> bool:
+        """Return whether one of the words that a program gets is a path in the wiki."""
+        if name == "git":
+            git = reading.Git.read(args)
+            folders = self._git_folders(git)
+            return any(self._inside(path) is not None for path in itertools.chain(
+                (folder for folder in folders if UNKNOWN not in folder), self._git_paths(git, folders)))
+        if name in reading.SEARCHERS:
+            args = reading.Search.read(name, args).files
+        elif name == "find":
+            args = list(itertools.takewhile(lambda arg: not re.match(r"-[a-z]{2}|[(!]", arg), args))
+        elif name in {"fd", "fdfind"}:
+            args = _fd_places(*_read_fd(args))
+        elif name in _TAKE_NAMES:
+            args = [arg for arg in args if "/" in shell.plain(arg)]
+        words = {part.partition(UNKNOWN)[0] for arg in _not_left_out(args) for part in (arg, *_parts(arg))
+                 if not self._is_wide(part)}
+        return any(self._inside(path) is not None for word in words if word for path in self._paths(word))
+
+    def _keep_ours(self, mark: int, *, open_words: bool) -> None:
+        """Drop the questions about a part of the command that has nothing to do with the wiki.
+
+        With words that nobody can read off (`open_words`) they stay, and the rest of the command decides.
+        """
+        self.touches = self.touches or self.mine
+        self.found[mark:] = [
+            replace(decision, kept=True) for decision in self.found[mark:]
+            if decision.kind == DENY or decision.kept or self.mine or open_words]
 
     def edit(self, path: str) -> Decision | None:
         return _strictest(self.place(os.path.join(cwd, os.path.expanduser(path))) for cwd in self.now)  # noqa: PTH111, PTH118
@@ -667,14 +1006,18 @@ class _Judge:
             if lead and inside == "":
                 return _strictest(self.place(f"{folder}/{known}") for known in found)
         parts = [part.replace(UNKNOWN, "").casefold() for part in [name, *rest.split("/")]]
-        return _strictest(self.place(f"{self.root}/{part}") for part in parts if part in _CLOSED or part in _YOURS
-                          ) or _UNCLEAR
+        found_there = _strictest(self.place(f"{self.root}/{part}") for part in parts
+                                 if part in _CLOSED or part in _YOURS)
+        if self.project and found_there:  # the project has a .claude folder of its own, and may have a raw/ as well
+            return replace(found_there, kind=COMPOSED)
+        return found_there or _UNCLEAR
 
     def _write(self, word: str) -> Iterator[Decision | None]:
         """Judge a word that names something to be written."""
         self.wrote = self.wrote or word != "/dev/null"
         for path in self._paths(word):
             yield self.place(path)
+            self.touches = self.touches or (self.project and self._inside(path) is not None)
             if path.startswith("/proc/") or re.match(r"/dev/fd/[3-9]", path):
                 yield replace(_UNCLEAR, kind=MAYBE if path.startswith("/proc/") else WEAK)
         yield from self._hidden(word)
@@ -709,22 +1052,37 @@ class _Judge:
                             self.state = state.copy()
                             self._call(name, [list(_ANY_WORDS)])
         except shell.UnreadableError as error:
+            if self.project and not self._may_touch(text) and not self._is_here():
+                return None
             return Decision(DENY, f"this command cannot be checked: {error}. Write it in a simpler way")
         except (RecursionError, _TooMuchError, _TimeUpError) as error:
             self.named = self.named or (isinstance(error, _TimeUpError) and bool(_NAME.search(text)))
             self.found.append(Decision(COMPOSED, "it does so much that following it takes too long. Split it into "
                                                  "several commands"))
+            self.touches = self.touches or self._may_touch(text) or self._is_here()
         found = _strictest(map(self._resolved, self.found))
         if found and self.doubtful and "cd X && " not in found.reason:
             return replace(found, reason=f"{found.reason}. (A `cd` in it can fail, and then the rest runs in the "
                                          "folder before it. If this is about that folder, write `cd X && …`)")
         return found
 
+    def _may_touch(self, text: str) -> bool:
+        """Return whether a text that cannot be followed could be about the wiki: it names the folder."""
+        return str(self.root) in text or bool(re.search(
+            rf"""(?<![\w.-]){re.escape(self.root.name)}(?=/|["'`]|\\)|["'`\s=:/]{re.escape(self.root.name)}(?=[\s;&|)]|$)""",
+            text))
+
+    def _is_here(self) -> bool:
+        return any(self._inside(folder) is not None for folder in self.now if UNKNOWN not in folder)
+
     def _resolved(self, decision: Decision) -> Decision | None:
         """Decide what to say about something nobody can tell, now that the whole command is known."""
+        if self.project and decision.kind != DENY and not self.touches and (
+                not self.found_all or _NOBODY_KNOWS in decision.reason):
+            return None  # git, builds and scripts of the project
         if decision.kind not in {WEAK, MAYBE, COMPOSED}:
             return decision
-        if self.named:
+        if self.named and not self.project:  # there it can as well be a place of the project
             return Decision(DENY, f"{decision.reason}. The command also names a place only the tool writes to")
         asks = decision.kind == COMPOSED or (decision.kind == MAYBE and self.near)
         return replace(decision, kind=ASK) if asks else None
@@ -788,7 +1146,7 @@ class _Judge:
             written = list(self._each(tree.writes))
             self._say(self._all(written))
             for word in self._each(tree.reads):
-                self._note(word)
+                self._note_read(word)
             if tree.stdin is not None or tree.reads:
                 self.handed = self._input(tree)
             if tree.quiet:
@@ -927,7 +1285,12 @@ class _Judge:
     def _for(self, tree: Command, state: _State) -> _Way:
         ways = self._sequences(tree.words) if tree.words is not None else [
             list(way) for way in state.lists.get("@", ((UNKNOWN,),))]
-        values = _bounded(frozenset(shell.plain(text) for way in ways for word in way for text in self._matched(word)))
+        every = frozenset(shell.plain(text) for way in ways for word in way for text in self._matched(word))
+        values = _bounded(every)
+        if self.project and values != every:  # what is done to them is asked about then, if the wiki is among them
+            self.touches = self.touches or any(
+                self._inside(path) is not None for value in every if self.root.name in value
+                for path in self._paths(glob.escape(value)))
         for value in values:
             self._note(shell.quoted(value))
         if not values:
@@ -1020,7 +1383,7 @@ class _Judge:
         self._say(self._all(written))
         into, others = self._targets(self._each(tree.prints)), self._targets(written)
         for word in self._each(tree.reads):
-            self._note(word)
+            self._note_read(word)
         first = (tree.words or [""])[0]
         for name, words, add in tree.arrays:
             if first in {"local", "declare", "typeset"} and "-g" not in (tree.words or []):
@@ -1139,9 +1502,10 @@ class _Judge:
 
     def _step(self, words: list[str], *, real: bool = False) -> None:
         """Judge a command in the state at hand. `real`: a function of that name does not count."""
+        mark, around, self.mine = len(self.found), self.mine, self.project and self._is_here()
         for word in words[:_MANY]:
             self._note(word)
-        self.named = self.named or len(words) > _MANY
+        self.named = self.named or (len(words) > _MANY and not self.project)
         self.near = self.near or any(UNKNOWN in folder or self._inside(folder) is not None or self._is_around(folder)
                                      for folder in self.now)
         name = shell.plain(words[0])
@@ -1150,7 +1514,15 @@ class _Judge:
         elif name in _BUILTINS:
             self._builtin(name, words[1:])
         else:
+            bare = name.rsplit("/", 1)[-1]
+            if self.project and not self._is_launcher(words[0], starts=True):
+                self.mine = self.mine or self._names_wiki(bare, words[1:_MANY])
+                if self._reads_raw(bare, words[1:_MANY]):
+                    self.found.append(Decision(DENY, _RAW_IS_CLOSED))
             self._say(self._program(words, real=real))
+        if self.project:
+            self._keep_ours(mark, open_words=UNKNOWN in "".join(words))
+            self.mine = self.mine or around
 
     # -- what changes the state -----------------------------------------------------------------------------------
 
@@ -1572,6 +1944,7 @@ class _Judge:
         installed = any(_INSTALLED.match(real.replace(f"{os.path.expanduser('~')}/", "~/", 1)) for real in reals)  # noqa: PTH111
         names = bool(_NAME.search(told)) or str(self.root) in told or UNKNOWN in "".join(args) or bool(
             re.search(rf"(?<![\w.-]){re.escape(self.root.name)}(?=[/\"'`\s;&|)]|$)", told))
+        self.mine = self.mine or (self.project and self._may_touch(told))
         looks = (
             here and (bool(_SEARCHES.search(_NO_SEARCH.sub(" ", told))) or code.searches(told)) and not installed)
         if theirs is None and not names:  # what the command gives it
@@ -1961,6 +2334,12 @@ class _Judge:
         ends = self._sequences(words[:1]), self._sequences(words[-1:]) if len(words) > 1 else [[]]
         found = [[*first, *way[1:-1], *last] for first in ends[0] for last in ends[1]]
         return [list(map(shell.Many, words)) for words in found] if _is_vague(way) else found
+
+    def _note_read(self, word: str) -> None:
+        """Look at a file that a command gets on its standard input."""
+        self._note(word)
+        if self.project and any(map(self._is_raw, self._paths(word))):
+            self.found.append(Decision(DENY, _RAW_IS_CLOSED))
 
     def _note(self, word: str) -> None:
         if not (self.named and self.near) and not self._is_launcher(word):
@@ -2374,17 +2753,21 @@ class _Judge:
 
     def _launcher(self, args: list[str]) -> Decision | None:
         """Let a person decide about the commands that stand for a decision of theirs."""
+        self.mine = True
         shown = " ".join(args).replace(UNKNOWN, "…")
         names = [arg for arg in args if not arg.startswith("-")]
+        if {"-h", "--help"} & set(args) and "--" not in args and not any(UNKNOWN in arg for arg in args):
+            return None  # it says what it can do, and does nothing
+        if self.project and names[:1] and names[0] not in _FROM_OUTSIDE and UNKNOWN not in names[0]:
+            return Decision(DENY, f"`llm-wiki {names[0]}` works on the wiki, and that needs a session of its own. A "
+                                  f"person starts Claude in {self.root}. Do not look for a way around this")
         # These steps leave nothing to a person.
         harmless = names[:1] in (["status"], ["doctor"]) or (names[:1] == ["op"] and names[1:2] and names[1] in {
             "validate", "verify", "stage", "figure", "drop", "begin", "decline"}) or (
             names[:1] == ["lint"] and names[1:2] and names[1] in {"begin", "detect", "finish"}) or (
-            names[:2] == ["batch", "status"])
+            names[:2] == ["batch", "status"]) or names[:1] == ["ask"]
         if any(UNKNOWN in arg for arg in args) and not harmless:
             return Decision(ASK, f"{_UNREADABLE}: `{shown}`. Write it out")
-        if {"-h", "--help"} & set(args) and "--" not in args:
-            return None  # it says what it can do, and does nothing
         yours = (any(arg.split("=")[0] in _ASK_OPTIONS for arg in args) or (names[:1] and names[0] in _ASK_COMMANDS)
                  or (names[:1] == ["add"] and "--different" in args) or (names[:1] == ["op"] and "abandon" in names))
         items = self._items(args) if names[:2] == ["lint", "apply"] else ""
@@ -2393,6 +2776,8 @@ class _Judge:
 
     def _items(self, args: list[str]) -> str:
         """Return the items of a lint pass that a command names, so that nobody says yes to a bare number."""
+        from llm_wiki.lint import findings  # noqa: PLC0415 - no other command needs it, and the hook has to be quick
+
         words = [word for arg in args for word in (arg.split("=", 1) if arg.startswith("--") else [arg])]
         try:
             found = findings.load(self.vault, words[words.index("--op") + 1]).findings
@@ -2772,12 +3157,19 @@ class _Judge:
             self._in_ways(whole, lambda form: self._say(self._code(name, form, rest, args, path=path)))
         self.prefix = prefix
 
-    def _code(  # noqa: C901 - one step per kind of thing that code can do
+    def _code(  # noqa: C901, PLR0912 - one step per kind of thing that code can do
         self, name: str, text: str, rest: Sequence[str], args: Sequence[str], *, path: str | None = None,
     ) -> Iterator[Decision | None]:
         """Judge the text of a program that is no shell script. `rest` are the arguments it gets, `path` is its file."""
         bare = re.sub(r"[\d.]+$", "", name)
         given = [shell.plain(text) for arg in rest for text in self._matched(arg)]
+        if self.project:
+            forms = reading.walks_here(text) if bare == "python" and any(map(self._is_around, self.now)) else None
+            self.mine = self.mine or self._may_touch(text) or (forms is not None and self.theirs is None and any(
+                reading.passes(file, forms) for file in self._files_here() if "." in file.rpartition("/")[2][1:]))
+            if self._code_shows_raw(bare, text, given):
+                self.mine = True
+                yield Decision(DENY, _RAW_IS_CLOSED) if self.theirs is None else Decision(ASK, _RAW_IN_SCRIPT)
         outside = {name: self.variables[name] for name in {*self._changed(), "HOME", "TMPDIR"} & self.variables.keys()}
         if path is not None:
             outside["__file__"] = frozenset({shell.plain(path)})
@@ -2816,7 +3208,7 @@ class _Judge:
                                  "the tool writes in. Run it from the wiki's own folder")
         body = self._without_drafts(text)
         seen = body if bare == "python" else body.replace("\n", ";")  # here a name can stand without quotes
-        if _MENTION.search(seen) or str(self.root) in body:
+        if (_MENTION.search(seen) and (not self.project or self._may_touch(body))) or str(self.root) in body:
             yield Decision(DENY if self.theirs is None else ASK, f"`{name}` is given code that names a place in the "
                            "wiki, and nobody can tell from the text whether it writes there. Read with Read, Grep, cat "
                            "or jq, and write drafts with the Write tool")
@@ -2931,11 +3323,14 @@ class _Judge:
         for found in judged:
             if known or found is None:
                 yield found
+            elif found.kind == MAYBE and self.project and _changes_files(name, args):
+                yield Decision(found.kind, f"`{name}` changes the files it gets, and the command does not say which "
+                                           "they are")
             elif found.kind == MAYBE:
-                yield Decision(found.kind, f"nobody knows whether `{name}` only reads, and the command does not say "
+                yield Decision(found.kind, f"{_NOBODY_KNOWS} `{name}` only reads, and the command does not say "
                                            f"which files it gets ({advice})")
             else:
-                yield Decision(found.kind, f"nobody knows whether `{name}` only reads, and it gets this: "
+                yield Decision(found.kind, f"{_NOBODY_KNOWS} `{name}` only reads, and it gets this: "
                                            f"{found.reason} ({advice})")
         yield from self._above(name, words)
         for arg in map(shell.plain, args):
@@ -2955,6 +3350,7 @@ class _Judge:
         for path in itertools.chain.from_iterable(map(self._paths, words)):
             around = self._is_around(path)
             if around and (name in _SWEEPERS or self.below):
+                self.mine = True
                 yield Decision(DENY if name in _SWEEPERS else asks, f"`{name}` on {path} would also reach the wiki "
                                                                    "inside it")
             if self._inside(path) == "":
@@ -3076,7 +3472,7 @@ class _Judge:
         said = [shell.plain(arg) for arg in args[first:]]
         if {"rm", "rmdir", "mv", "-delete"} & set(said):
             self._take_found_away(places, said)
-        found_by = programs.found_by(said)
+        found_by = reading.not_pruned(said, programs.found_by(said)) if self.project else programs.found_by(said)
         places = [place for place in places if self._can_find(place, found_by)] or [
             f"{_TEMPORARY}/found"]  # nothing in the wiki has such a name
         for number, arg in enumerate(args):
@@ -3120,15 +3516,12 @@ class _Judge:
 
     def _fd(self, args: list[str]) -> Iterator[Decision | None]:
         """Judge `fd pattern folder -x command`."""
-        starts = {"-x", "-X", "--exec", "--exec-batch"}
-        at = next((number for number, arg in enumerate(args) if arg in starts), len(args))
-        found, words = programs.options(args[:at], "etEdjcSo", (
-            "extension", "type", "exclude", "max-depth", "min-depth", "exact-depth", "threads", "color", "size",
-            "owner", "changed-within", "changed-before", "base-directory", "max-results", "search-path", "format"))
+        at = _fd_command(args)
+        found, words = _read_fd(args)
         if any(option[:1] in {"x", "X"} or option.startswith("exec") for option, _ in found):  # glued to others
             yield from self._strict("fd", args, known=False)
             return
-        places = [value for option, value in found if option in {"base-directory", "search-path"}] or words[1:] or ["."]
+        places = _fd_places(found, words)
         inner = list(itertools.takewhile(lambda word: shell.plain(word) != ";", args[at + 1:]))
         state = self.state
         for place in places if inner else []:
@@ -3210,7 +3603,7 @@ class _Judge:
                 r"\.git/?$", "", shell.quoted(shell.plain(files[0])).rstrip("/")).rsplit("/", 1)[-1]
             here, self.now = self.now, folders
             yield from self._all([target, *(value for option, value in found if option == "separate-git-dir")])
-            yield from self._put("git", target, ".")
+            yield from self._put("git", target, target.rstrip("/").rpartition("/")[0] or "." if self.project else ".")
             yield from self._above("git", [target])
             if what == ["clone"]:
                 self._keep_below([target])
@@ -3218,8 +3611,8 @@ class _Judge:
             return
         odd = odd or (what == ["grep"] and any(option in {"O", "open-files-in-pager"} for option, _ in found))
         odd = odd or any(option in {"upload-pack", "receive-pack", "exec"} for option, _ in found)
-        near = any(UNKNOWN in folder or self._inside(folder) is not None or self._is_around(folder)
-                   for folder in folders)
+        near = self.mine if self.project else any(
+            UNKNOWN in folder or self._inside(folder) is not None or self._is_around(folder) for folder in folders)
         said = " ".join(map(shell.plain, [*what, *rest]))
         self.unsure = self.unsure or bool(what and what[0] not in _GIT_READS)
         if near and (odd or (what and what[0] not in _GIT_READS and not _GIT_READ_FORMS.fullmatch(said))):
@@ -3259,7 +3652,7 @@ def _followed(path: str) -> str:
     """Return os.path.realpath, also where a link may not be read."""
     try:
         return os.path.realpath(path)
-    except OSError:
+    except (OSError, ValueError):  # ValueError: a zero byte stands in it, which is our sign for something unknown
         return os.path.normpath(path)
 
 
@@ -3402,6 +3795,32 @@ def _xargs_words(text: str, *, whole: bool = False) -> list[str]:
 def _with_braces(word: str) -> str:
     """Return a word in which {} counts, also when it stood in quotes."""
     return word.replace(shell.quoted("{"), "{").replace(shell.quoted("}"), "}")
+
+
+def _changes_files(name: str, args: Sequence[str]) -> bool:
+    """Return whether a program that the guard does not know is surely told to change files."""
+    words = {shell.plain(arg) for arg in args}
+    if words & {"--check", "--dry-run", "--diff"}:
+        return False
+    return name in {"sd", "black", "isort"} or bool(words & {"--write", "--fix", "--in-place", "--inplace"}) or (
+        name in {"perl", "ruby"} and any(re.match(r"-[a-zA-Z0-9]*i", word) for word in words)) or (
+        name in {"prettier", "gofmt", "goimports", "shfmt"} and "-w" in words)
+
+
+def _fd_command(args: Sequence[str]) -> int:
+    """Return where the command stands that `fd` is told to run, or how many arguments there are."""
+    starts = {"-x", "-X", "--exec", "--exec-batch"}
+    return next((number for number, arg in enumerate(args) if arg in starts), len(args))
+
+
+def _read_fd(args: Sequence[str]) -> tuple[list[tuple[str, str]], list[str]]:
+    return programs.options(args[:_fd_command(args)], "etEdjcSo", (
+        "extension", "type", "exclude", "max-depth", "min-depth", "exact-depth", "threads", "color", "size", "owner",
+        "changed-within", "changed-before", "base-directory", "max-results", "search-path", "format"))
+
+
+def _fd_places(found: Sequence[tuple[str, str]], words: Sequence[str]) -> list[str]:
+    return [value for option, value in found if option in {"base-directory", "search-path"}] or list(words[1:]) or ["."]
 
 
 def _bounded(values: frozenset[str]) -> frozenset[str]:

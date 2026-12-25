@@ -9,17 +9,19 @@ import shlex
 import signal
 import sys
 import traceback
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from llm_wiki import (
     __version__,
-    guard,
+    filing,
+    hook,
     ingest,
     ops,
     pages,
     protocol,
+    queue,
     rules,
     signoff,
     sources,
@@ -29,6 +31,9 @@ from llm_wiki import (
     tx,
     verify,
 )
+from llm_wiki.ask import view as view_ask
+from llm_wiki.ask import worker
+from llm_wiki.ask.record import Ask
 from llm_wiki.batch import driver, record, view
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.install import doctor, init
@@ -136,11 +141,22 @@ def _begin_query(_: argparse.Namespace) -> None:
           f"\nunder ## Question, exactly this line: {pages.on_one_line(question)}")
 
 
+def _begin_file(options: argparse.Namespace) -> None:
+    wiki = _wiki()
+    begun = filing.begin(wiki, options.queue)
+    operation = begun.operation
+    staging = wiki.vault.staging(operation.id).relative_to(wiki.vault.root)
+    print(f"operation: {operation.id}\nquestion: {operation.question}\ndraft: {staging / begun.page}.md\n"
+          "It is complete and stays as it is. Go on with `op validate`")
+    if begun.changed:
+        print(f"changed since it was verified: {', '.join(begun.changed)}")
+
+
 def _question() -> str:
     """Read the question from standard input, where no shell can change it."""
     question = one_line(sys.stdin.read() if sys.stdin else "")  # there is none if somebody closed it
     if not question:
-        raise WikiError("the question comes on standard input: llm-wiki op … <<'QUESTION'")
+        raise WikiError("the question comes on standard input: llm-wiki … <<'QUESTION'")
     return question
 
 
@@ -297,15 +313,65 @@ def _batch_stop(_: argparse.Namespace) -> None:
     print("the batch stops now; its source without a page waits for the next one")
 
 
-def _guard(_: argparse.Namespace) -> int:
-    """Answer Claude Code's hook. Exit code 2 refuses the call, so no failure here can let one through."""
-    try:
-        vault = own_vault() or find_vault(Path.cwd())
-        print(guard.answer(guard.decide(vault, json.loads(sys.stdin.buffer.read()))), end="", flush=True)
-    except Exception as error:  # noqa: BLE001 - see above
-        print(f"llm-wiki: the guard cannot check this call: {status.describe(error)}", file=sys.stderr)
-        return 2
+def _show(said: Mapping[str, object]) -> None:
+    print(json.dumps(said, ensure_ascii=False, indent=2))
+
+
+def _ask_start(_: argparse.Namespace) -> int:
+    wiki, question = _wiki(), _question()
+    if refused := view_ask.refusal(wiki):
+        reason, why = refused
+        _show({"state": protocol.REFUSED, "question": question, "reason": reason,
+               "meaning": protocol.REASONS[reason], "why": why})
+        return RefusedError.exit_code
+    _show({"ask": view_ask.start(wiki, question), "state": protocol.BEGUN})
     return 0
+
+
+def _ask_wait(options: argparse.Namespace) -> int:
+    wiki = _wiki()
+    return _told(wiki, view_ask.wait(wiki, options.ask, options.seconds))
+
+
+def _ask_show(options: argparse.Namespace) -> int:
+    wiki = _wiki()
+    ask = view_ask.wait(wiki, options.ask, 0)
+    if options.attempts:
+        print(view_ask.attempts(ask))
+        return 0
+    return _told(wiki, ask)
+
+
+def _told(wiki: state.Wiki, ask: Ask) -> int:
+    _show(view_ask.told(wiki.vault, ask))
+    if not ask.ended:
+        return view_ask.STILL_RUNNING
+    return 0 if ask.state == protocol.ANSWERED else RefusedError.exit_code
+
+
+def _ask_work(options: argparse.Namespace) -> None:
+    worker.work(_wiki(), options.ask)
+
+
+def _queue_list(_: argparse.Namespace) -> None:
+    lines = [queue.in_a_line(*entry) for entry in queue.waiting(_wiki().vault)]
+    print("\n".join(lines) or "no answer waits to be filed")
+
+
+def _queue_show(options: argparse.Namespace) -> None:
+    answer = queue.load(_wiki().vault, options.id).answer
+    draft = answer.draft
+    print(f"verified: {answer.receipt.answered}\nindex_summary: {draft.index_summary}\ntopic: {draft.topic}\n"
+          f"tags: {', '.join(draft.tags)}\n\n{draft.body(answer.question)}", end="")
+
+
+def _queue_drop(options: argparse.Namespace) -> None:
+    ended = filing.drop(_wiki(), options.id, options.reason)
+    print(f"dropped: {options.id}" + (f"; operation {ended} has ended with it" if ended else ""))
+
+
+def _guard(options: argparse.Namespace) -> int:
+    return hook.run(project=options.project)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -376,6 +442,28 @@ def _batch(parser: argparse.ArgumentParser) -> None:
     steps.step("stop", _batch_stop, "end the batch that runs")
 
 
+def _ask(parser: argparse.ArgumentParser) -> None:
+    steps = _Steps(parser)
+    steps.step("start", _ask_start, "ask a question, which comes on standard input; prints its id")
+    wait = steps.step("wait", _ask_wait, f"wait for the answer; exits {view_ask.STILL_RUNNING} if it is not there yet")
+    show = steps.step("show", _ask_show, "show how far a question is, or its answer")
+    work = steps.step("work", _ask_work, "answer a question that is written down; `ask start` starts this itself")
+    for step in (wait, show, work):
+        step.add_argument("ask", metavar="<id>")
+    wait.add_argument("--seconds", type=float, default=view_ask.WAIT_SECONDS, metavar="<seconds>",
+                      help="not longer than this")
+    show.add_argument("--attempts", action="store_true", help="show the drafts that did not pass; they are no answers")
+
+
+def _queue(parser: argparse.ArgumentParser) -> None:
+    steps = _Steps(parser)
+    steps.step("list", _queue_list, "list the verified answers that wait to be filed")
+    steps.step("show", _queue_show, "show one of them").add_argument("id", metavar="<id>")
+    drop = steps.step("drop", _queue_drop, "take one out, without filing it")
+    drop.add_argument("id", metavar="<id>")
+    drop.add_argument("--reason", required=True, metavar="<text>")
+
+
 def _operations(op: argparse.ArgumentParser) -> None:
     all_steps = _Steps(op)
     steps, step, on = all_steps.parsers, all_steps.step, all_steps.on
@@ -386,6 +474,10 @@ def _operations(op: argparse.ArgumentParser) -> None:
     new.set_defaults(run=_begin_ingest)
     text = "file an answer; the question comes on standard input"
     kinds.add_parser("query", help=text, description=text).set_defaults(run=_begin_query)
+    text = "file an answer that waits in the queue, as it is"
+    queued = kinds.add_parser("file", help=text, description=text)
+    queued.add_argument("--queue", required=True, metavar="<id>")
+    queued.set_defaults(run=_begin_file)
     on("stage", _stage, "copy live pages into staging, to change them there").add_argument(
         "page", nargs="+", metavar="<page>")
     on("drop", _drop, "take drafts out of staging that are not needed").add_argument(
@@ -432,6 +524,10 @@ def _parser() -> argparse.ArgumentParser:
     _lint(commands.add_parser("lint", help=text, description=text))
     text = "ingest many sources, one after the other"
     _batch(commands.add_parser("batch", help=text, description=text))
+    text = "ask the wiki a question, and get an answer that was checked"
+    _ask(commands.add_parser("ask", help=text, description=text))
+    text = "the checked answers that wait to be filed"
+    _queue(commands.add_parser("queue", help=text, description=text))
     text = "sign off the sources, so that answers can be filed"
     baseline = commands.add_parser("baseline", help=text, description=text)
     declare = baseline.add_subparsers(dest="step", required=True, metavar="declare").add_parser("declare", help=text)
@@ -441,7 +537,8 @@ def _parser() -> argparse.ArgumentParser:
     command("checkpoint", _checkpoint, "say whether the pages still read as neutral").add_argument(
         "--affirmed", choices=["yes", "no"], required=True,
         help="a reader who does not know the focus question cannot guess it from the pages about the sources")
-    command("guard", _guard, "answer the hook of Claude Code; nothing for people")
+    command("guard", _guard, "answer the hook of Claude Code; nothing for people").add_argument(
+        "--project", action="store_true", help="for a session of the project around the wiki")
     return parser
 
 

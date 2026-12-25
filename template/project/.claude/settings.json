@@ -2,14 +2,36 @@
   "permissions": {
     "deny": [
       "Read(/{{folder}}/raw/**)",
+      "Read(/{{folder}}/.work/ops/**)",
+      "Read(/{{folder}}/.work/asks/**)",
       "Edit(/{{folder}}/raw/**)",
       "Edit(/{{folder}}/wiki/**)",
       "Edit(/{{folder}}/.claude/**)",
       "Edit(/{{folder}}/.llm-wiki/**)",
       "Edit(/{{folder}}/guidance/**)",
+      "Edit(/{{folder}}/.work/ops/**)",
+      "Edit(/{{folder}}/.work/asks/**)",
+      "Edit(/{{folder}}/.work/batch/**)",
+      "Edit(/{{folder}}/.gitignore)",
+      "Edit(/{{folder}}/.gitattributes)",
       "Edit(/{{folder}}/CLAUDE.md)",
       "Edit(/{{folder}}/CHARTER.md)",
       "Edit(/{{folder}}/llm-wiki.yaml)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read|Glob|Grep|Edit|Write|MultiEdit|NotebookEdit|Bash|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "tool=\"$CLAUDE_PROJECT_DIR\"/{{command}}; said=$(\"$tool\" guard --project) && case $said in '{'*) printf '%s\\n' \"$said\"; exit 0 ;; esac; case $(printf '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"true\"},\"cwd\":\"/\"}' | \"$tool\" guard --project 2>/dev/null) in '{'*) echo 'llm-wiki: the guard of the wiki could not check this call, so it is not let through' >&2; exit 2 ;; esac; printf '%s\\n' '{\"systemMessage\": \"llm-wiki does not run here, so nothing keeps this session from changing the wiki in {{folder}}/ with a command. The project itself is not affected. To find out why, run this: python3 \\\"{{folder}}/.llm-wiki/llm-wiki.pyz\\\" doctor\"}'",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
     ]
   }
 }

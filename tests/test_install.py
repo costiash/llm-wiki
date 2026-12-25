@@ -32,6 +32,7 @@ from llm_wiki.paths import Vault
 from llm_wiki.state import Wiki
 
 VAULT_FILES = {
+    ".claude/agents/ask-author.md", ".claude/agents/ask-verifier.md", ".claude/skills/wiki-file-reviewed/SKILL.md",
     ".claude/agents/citation-verifier.md", ".claude/agents/coverage-verifier.md",
     ".claude/agents/lint-body-sweep.md", ".claude/agents/neutrality-auditor.md", ".claude/rules/citation-rubric.md",
     ".claude/rules/neutrality.md", ".claude/settings.json", ".claude/skills/wiki-batch-ingest/SKILL.md",
@@ -42,7 +43,8 @@ VAULT_FILES = {
     "raw/.gitkeep", "wiki/derived/.gitkeep", "wiki/index.md", "wiki/log.md", "wiki/.state/pages.json",
     "wiki/.state/sources.json",
 }
-PROJECT_FILES = {".claude/rules/llm-wiki.md", ".claude/settings.json"}
+PROJECT_FILES = {".claude/rules/llm-wiki.md", ".claude/settings.json", ".claude/skills/wiki-consult/SKILL.md",
+                 ".claude/skills/wiki-queue/SKILL.md"}
 WELL = child.Question("Well?", {}, "sonnet")
 
 
@@ -294,18 +296,19 @@ def test_every_file_is_filled_in_and_parses(installed: Wiki) -> None:
 def test_the_instructions_name_only_what_exists(installed: Wiki) -> None:
     root = installed.vault.root
     text = "\n".join(path.read_text() for path in [*root.rglob("*.md"), *(root.parent / ".claude").rglob("*.md")])
-    for later in ("/wiki-file", "/wiki-audit", "ask start", "queue "):
-        assert later not in text, later
+    assert "/wiki-audit" not in text, "that comes later"
     assert len((root / "CLAUDE.md").read_text().splitlines()) < 200
     named = set(re.findall(r"`(/wiki-[a-z-]+)", text))
-    assert named == {f"/{path.parent.name}" for path in root.glob(".claude/skills/*/SKILL.md")}
+    skills = [*root.glob(".claude/skills/*/SKILL.md"), *root.parent.glob(".claude/skills/*/SKILL.md")]
+    assert named | {"/wiki-queue"} == {f"/{path.parent.name}" for path in skills}
 
 
 def test_every_command_in_the_skills_is_one(installed: Wiki, capsys: pytest.CaptureFixture[str]) -> None:
     """Read each command as the tool does. A skill with a wrong option would only fail in the middle of the work."""
     seen = set()
-    commands = r"(?:\.llm-wiki/bin/llm-wiki |`)((?:op|lint|batch|add|checkpoint)\b[^`\n]*)"
-    for path in installed.vault.root.glob(".claude/skills/*/SKILL.md"):
+    commands = r"(?:\.llm-wiki/bin/llm-wiki |`)((?:op|lint|batch|add|checkpoint|ask|queue)\b[^`\n]*)"
+    root = installed.vault.root
+    for path in [*root.glob(".claude/skills/*/SKILL.md"), *root.parent.glob(".claude/skills/*/SKILL.md")]:
         for found in re.findall(commands, path.read_text().split("\n---\n", 1)[1]):
             line = re.sub(r"\s*<<'QUESTION'|…|\.$", "", found)
             words = shlex.split(re.sub(r"<[^<>]*>", "7", line))
@@ -319,7 +322,8 @@ def test_every_command_in_the_skills_is_one(installed: Wiki, capsys: pytest.Capt
                 pytest.fail(f"{path.parent.name}: {found}: {capsys.readouterr().err}")
             finally:
                 seen.add(" ".join(words[:2]))
-    assert {"op commit", "lint begin", "lint apply", "lint guidance", "batch run", "batch status"} <= seen
+    assert {"op commit", "lint begin", "lint apply", "lint guidance", "batch run", "batch status", "ask start",
+            "ask wait", "ask show", "queue list", "queue show", "queue drop", "op begin"} <= seen
 
 
 def test_the_conventions_agree_with_the_checks() -> None:
@@ -690,7 +694,9 @@ def test_switched_off_hooks_are_a_problem(
     case = HookCase(tmp_path / "case", layout, says)
     monkeypatch.setenv("HOME", str(case.home))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(case.user))
-    problems = levels(case.wiki, doctor.PROBLEM)
+    # The same files can say something else for a session of the project; that is a problem of its own.
+    problems = [problem for problem in levels(case.wiki, doctor.PROBLEM) if "nothing keeps a session of the project"
+                not in problem]
     assert ["switches off all hooks" in problem for problem in problems] == ([] if runs else [True])
 
 
@@ -710,6 +716,14 @@ def test_the_usual_place_of_the_settings(installed: Wiki, monkeypatch: pytest.Mo
     settings.parent.mkdir()
     settings.write_text('{"disableAllHooks": true}')
     assert f"{settings} switches off" in levels(installed, doctor.PROBLEM)[0]
+
+
+@pytest.mark.usefixtures("claude")
+def test_hooks_that_only_the_project_switches_off(installed: Wiki) -> None:
+    settings = installed.vault.root.parent / ".claude" / "settings.json"
+    settings.write_text(json.dumps({**json.loads(settings.read_text()), "disableAllHooks": True}))
+    [problem] = levels(installed, doctor.PROBLEM)
+    assert problem.startswith(f"{settings} switches off all hooks: nothing keeps a session of the project")
 
 
 @pytest.mark.usefixtures("claude")

@@ -52,4 +52,5 @@ follow_imports = "skip"
 testpaths = ["tests"]
 pythonpath = ["scripts", "src"]
 addopts = "-m 'not live' --strict-markers"
+tmp_path_retention_policy = "failed" # a full run makes more than 100,000 files
 markers = ["live: starts real Claude sessions; run by hand with `pytest -m live`"]

@@ -109,7 +109,7 @@ def _record(  # noqa: PLR0913 - it writes down all that came out of one run
         if blocking:
             ops.fail_round(wiki, writer, operation, RefusedError("\n".join(map(str, everything)) + (
                 f"\n{' and '.join(verdict.agent for verdict in blocking)} found something that must be repaired "
-                "before the pages can be written. Repair the drafts, then `op validate` and `op verify`") + (
+                f"before the pages can be written. {rules.of(operation).repair}") + (
                 f"\nno verdict: {'; '.join(problems)}" if problems else "")), [verdict.agent for verdict in blocking])
         if problems:
             raise WikiError(f"no verdict: {'; '.join(problems)}\nThis says nothing about the drafts and is no failed "

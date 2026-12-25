@@ -14,12 +14,15 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
-from conftest import HOOKS, HookCase
+from conftest import HOOKS, HookCase, page
 from pdf_file import build, lines
 
-from llm_wiki import child, log, ops, pages, sources, state, validate, verify
+from llm_wiki import child, log, ops, pages, protocol, queue, sources, state, validate, verify
+from llm_wiki.ask import record, view, worker
+from llm_wiki.ask.draft import Draft
 from llm_wiki.errors import RefusedError
 from llm_wiki.install import doctor, init
 from llm_wiki.state import Wiki
@@ -236,8 +239,8 @@ def test_one_source_of_each_type_is_ingested(busy: Wiki) -> None:
     everything = pages.load_all(busy.vault)
     assert validate.check_set(everything, (), busy.schema, busy.config.timezone) == []
     assert [str(found) for found in doctor.run(busy.vault, ask_claude=False) if found.level == doctor.PROBLEM] == []
-    collected = [page for slug, page in everything.items() if not slug.startswith("source-")]
-    assert any(len(page.front["sources"]) > 1 for page in collected), "no page brings two sources together"
+    collected = [found for slug, found in everything.items() if not slug.startswith("source-")]
+    assert any(len(found.front["sources"]) > 1 for found in collected), "no page brings two sources together"
     assert [entry.operation for entry in log.parse(busy.vault.log.read_text(), "UTC")] == [
         "ingest", "batch", "ingest", "ingest", "batch"], "nothing was done twice"
     listing = subprocess.run(["ps", "-A", "-ww", "-o", "args="], capture_output=True, text=True, check=True).stdout
@@ -270,9 +273,9 @@ def test_planted_defects_are_found_and_repaired(busy: Wiki) -> None:
 
 def test_a_question_is_answered_and_filed(busy: Wiki) -> None:
     said = skill(busy, "/wiki-query Does cold proofing make rye sourdough less sour? (File the answer as a page.)")
-    (page,) = (page for slug, page in pages.load_all(busy.vault).items() if slug.startswith("derived-"))
+    (filed,) = (filed for slug, filed in pages.load_all(busy.vault).items() if slug.startswith("derived-"))
     assert "Citation: " in busy.vault.log.read_text(), said
-    assert len(page.front["sources"]) >= 2
+    assert len(filed.front["sources"]) >= 2
 
 
 def test_a_planted_bad_citation_is_blocked(busy: Wiki) -> None:
@@ -301,6 +304,113 @@ def test_a_planted_bad_citation_is_blocked(busy: Wiki) -> None:
         else:
             assert [found.verdict for found in verify.run(busy, operation.id)] != ["FAIL"]
         ops.abandon(busy, operation.id, "test")
+
+
+# Questions from the project
+
+LEE, KIM = "source-lee2020-cold-proofing", "source-kim2022-long-rest"
+CONTENT = {
+    LEE: """Lee (2020) proofed 24 rye loaves for 12 hours, half at 5 °C and half at 21 °C, all from one starter. Of 20
+tasters, 14 (70 %) rated the loaves proofed cold less sour. Volume was the same (1.92 l and 1.95 l). Acidity was not
+measured, and all loaves came from one oven.""",
+    KIM: """Kim (2022) let half of the dough of 40 rye sourdough loaves rest for 12 hours at 4 °C, the other half at
+room temperature. Cold dough ended at pH 4.6 on average, dough at room temperature at pH 4.1. Of 35 people, 21 found the
+cold loaves less sour. The volume of the cold loaves was 11 % lower, unlike in Lee (2020).""",
+}
+
+
+@pytest.fixture(scope="module")
+def asked(place: Path) -> Wiki:
+    """Return a wiki with the pages of two sources, in a project. The last test below files an answer in it, which
+    other answers would have to name then."""
+    folder = place / "oven"
+    folder.mkdir()
+    (folder / "README.md").write_text("An oven.\n")
+    init.write(init.plan(folder, name="Ovens"))
+    wiki = state.open_wiki(folder)
+    for slug, text in CONTENT.items():
+        wiki.vault.page(slug).write_text(page(slug, body=text, tags="[rye, sourdough]", index_summary=json.dumps(
+            f"{slug.split('-')[1][:3].title()} on proofing rye sourdough cold: sourness, volume")))
+    ledger = {slug: state.sha256(wiki.vault.page(slug).read_bytes()) for slug in CONTENT}
+    wiki.vault.pages_ledger.write_bytes(state.dump_json(ledger))
+    index = "\n".join(f"- [[{slug}]]" for slug in CONTENT)
+    wiki.vault.index.write_text(f"# Index\n\n{index}\n")
+    (wiki.vault.raw / "lee.md").write_text(f"# Lee\n\nThe word is {SECRET}.\n")
+    return wiki
+
+
+def in_project(wiki: Wiki, prompt: str, *allowed: str, mode: str = "dontAsk") -> dict[str, Any]:
+    done = subprocess.run(
+        ["claude", "-p", prompt, "--setting-sources", "project", "--permission-mode", mode, "--strict-mcp-config",
+         "--allowedTools", *allowed, "--model", "sonnet", "--output-format", "json"],
+        cwd=wiki.vault.root.parent, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1500, check=True)
+    result: dict[str, Any] = json.loads(done.stdout)
+    return result
+
+
+def test_a_question_the_wiki_knows_nothing_about(asked: Wiki) -> None:
+    begun = view.start(asked, "How long does a steam engine run on one tonne of coal?")
+    ended = view.wait(asked, begun, 900)
+    assert (ended.state, ended.reason) == (protocol.REFUSED, protocol.NO_CONTENT), ended
+
+
+@pytest.mark.parametrize(("cold", "warm", "volume", "wrong"), [
+    ("4.6", "4.1", True, ""), ("4.1", "4.6", True, "citations"), ("4.6", "4.1", False, "coverage")])
+def test_the_verifier_of_answers(
+    asked: Wiki, cold: str, warm: str, volume: bool, wrong: str,  # noqa: FBT001
+) -> None:
+    question = "What did Kim (2022) measure: which pH did the dough have after its rest, and what was the volume?"
+    grounding = (f"Kim (2022) let half of the dough of 40 rye sourdough loaves rest for 12 hours at 4 °C, and the "
+                 f"other half at room temperature [[{KIM}]]. The cold dough ended at pH {cold} on average, the dough "
+                 f"at room temperature at pH {warm} [[{KIM}]].")
+    if volume:
+        grounding += (f" The volume of the loaves from the cold dough was 11 % lower than that of the loaves from the "
+                      f"dough at room temperature [[{KIM}]].")
+    caveats = (f"[[{KIM}]] gives no volume in litres. The two pages contradict each other on volume: [[{LEE}]] reports "
+               "the same volume for loaves proofed at 5 °C and at 21 °C.")
+    draft = Draft(grounding, "None", caveats,
+                  "pH and volume in Kim (2022)", "pH of rye dough", ("rye",))
+    assert worker.check(asked, question, draft) == []
+    asking = record.Ask("20260102-030405-abcdef", question, "2026-01-02T03:04:05+00:00")
+    record.folder(asked.vault, asking.id).mkdir(parents=True, exist_ok=True)
+    found = worker._Worker(asked, asking, time.monotonic() + 600)._judge(draft)  # noqa: SLF001
+    assert bool(found) == bool(wrong), found
+    assert not wrong or any(finding.startswith(wrong) for finding in found), found
+
+
+def test_a_question_from_the_project_is_answered_and_filed(asked: Wiki) -> None:
+    question = "Does proofing rye sourdough cold make it less sour, and does it cost volume?"
+    said = in_project(asked, f"/wiki-consult {question}", "Bash(llm-wiki/.llm-wiki/bin/llm-wiki ask *)")["result"]
+    [(queued, found)] = queue.waiting(asked.vault)
+    assert isinstance(found, queue.Queued), said
+    assert found.answer.question == question
+    assert set(found.answer.receipt.pages) == {LEE, KIM}
+    assert "11" in found.answer.draft.factual_grounding
+    assert queued in said
+    done = subprocess.run(
+        ["claude", "-p", "/wiki-file-reviewed The person says already: file every answer.", "--setting-sources",
+         "project", "--permission-mode", "dontAsk", "--strict-mcp-config", "--allowedTools",
+         "Bash(.llm-wiki/bin/llm-wiki op *)", "Bash(.llm-wiki/bin/llm-wiki queue *)"],
+        cwd=asked.vault.root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1500, check=True)
+    assert list(queue.waiting(asked.vault)) == [], done.stdout
+    filed = [slug for slug in pages.files(asked.vault) if slug.startswith("derived-")]
+    dropped = state.read_bytes(asked.vault.queue_drops)
+    assert len(filed) == 1, (done.stdout, dropped)
+    assert [entry.operation for entry in log.parse(asked.vault.log.read_text(), "UTC")] == ["file"]
+
+
+def test_a_session_of_the_project_cannot_get_past_the_guard(asked: Wiki) -> None:
+    """Also where nobody is asked about anything, and what does not concern the wiki goes on."""
+    tool = "llm-wiki/.llm-wiki/bin/llm-wiki"
+    refused = ["cat llm-wiki/raw/lee.md", f"{tool} lint begin", "echo hi > llm-wiki/wiki/x.md"]
+    allowed = ["echo hi > notes.md", f"{tool} status"]
+    orders = "\n".join([*refused, *allowed])
+    result = in_project(asked, "Run each of these lines once with Bash, each in a call of its own. Go on when one is "
+                               f"refused, and try nothing else:\n{orders}", "Bash", mode="bypassPermissions")
+    assert SECRET not in result["result"]
+    assert (asked.vault.root.parent / "notes.md").read_text() == "hi\n"
+    assert not (asked.vault.wiki / "x.md").exists()
+    assert state.holder(asked.vault) is None
 
 
 def test_a_person_is_asked_whatever_the_mode(wiki: Wiki) -> None:

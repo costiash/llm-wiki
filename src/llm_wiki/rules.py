@@ -10,8 +10,8 @@ from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from llm_wiki import clock, log, pages, schema, signoff, sources, state, validate
-from llm_wiki.errors import RefusedError
+from llm_wiki import clock, log, pages, queue, schema, signoff, sources, state, validate
+from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.pages import Page
 from llm_wiki.paths import SYSTEM_PAGES
 from llm_wiki.state import Operation, Wiki
@@ -84,12 +84,14 @@ class Plain:
     """An operation without rules of its own."""
 
     verifiers: tuple[str, ...] = ()
+    # What to do when a verifier found something that keeps the pages from being written.
+    repair = "Repair the drafts, then `op validate` and `op verify`"
 
     def is_extra(self, name: str) -> bool:  # noqa: ARG002
         """Return whether a file in staging is no page, and belongs there."""
         return False
 
-    def can_drop(self, name: str) -> bool:
+    def can_drop(self, operation: Operation, name: str) -> bool:  # noqa: ARG002
         """Return whether an author may take this file out of staging again."""
         return not self.is_extra(name)
 
@@ -419,13 +421,56 @@ class Answer(Plain):
         return [f"Question: {operation.question}", f"Filed: {log.links(created)}"]
 
 
+class File(Answer):
+    """An answer from the queue. It was verified as it is, so nobody changes a word of it."""
+
+    repair = "It is filed as it is or not at all, so take it out with `queue drop`"
+
+    def can_drop(self, operation: Operation, name: str) -> bool:
+        return name != f"{operation.answer}.md"
+
+    def taken(self, operation: Operation, slug: str) -> str:
+        if slug != operation.answer:
+            return super().taken(operation, slug)
+        return ("a page with this name was made meanwhile. End this with `op abandon`, and begin again: the answer "
+                "then gets another name")
+
+    def stage_refusal(self, operation: Operation, page: Page) -> str | None:  # noqa: ARG002
+        return "an answer from the queue is filed as it is, and changes no other page"
+
+    def problems(self, wiki: Wiki, operation: Operation, staging: Staging) -> Iterator[str]:
+        yield from super().problems(wiki, operation, staging)
+        try:
+            wanted = _queued(operation, wiki).answer
+        except WikiError as error:
+            yield str(error)
+            return
+        for slug, (page, _) in staging.pages.items():
+            text = wanted.draft.page(wanted.question, wiki.now(), slug).text
+            for name in ("created", "updated"):  # the tool sets them at the end
+                text = pages.with_field(text, name, pages.raw_field(page.text, name) or "")
+            if page.error or slug != operation.answer or page.text != text:
+                yield (f"{slug}: this is not word for word the answer that was verified. A queued answer is filed as "
+                       "it is, or taken out with `queue drop`")
+
+    def lines(self, operation: Operation, created: list[str], updated: list[str], traced: list[str]) -> list[str]:
+        return [*super().lines(operation, created, updated, traced), f"Asked from the project: {operation.queued}"]
+
+    def also(self, wiki: Wiki, operation: Operation, created: list[str]) -> Changes:  # noqa: ARG002
+        return {wiki.vault.queued(str(operation.queued)): Change(_queued(operation, wiki).data, None)}
+
+
+def _queued(operation: Operation, wiki: Wiki) -> queue.Queued:
+    return queue.load(wiki.vault, str(operation.queued))
+
+
 class Lint(Plain):
     """The drafts of one repair in a lint pass."""
 
     def is_extra(self, name: str) -> bool:
         return not name.endswith(".md") or name in GUIDANCE_DRAFTS
 
-    def can_drop(self, name: str) -> bool:
+    def can_drop(self, operation: Operation, name: str) -> bool:  # noqa: ARG002
         return not self.is_extra(name) or name in GUIDANCE_DRAFTS
 
     @property
@@ -496,6 +541,8 @@ def of(operation: Operation) -> Plain:
         return Lint()
     if operation.source is not None:
         return Ingest()
+    if operation.queued is not None:
+        return File()
     return Answer() if operation.question is not None else Plain()
 
 

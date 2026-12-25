@@ -16,6 +16,8 @@ A wiki is worked on by several programs at once: a Claude session that writes dr
 |---|---|---|---|
 | A verifier | `op verify`, `lint apply`, `doctor` | its output grows | stopped, and asked once more if there is time; then "no verdict", which is no failed round |
 | The author in a batch | the driver of the batch | its output grows, also every 30 seconds while it waits for a command | stopped, its operation abandoned, tried again after 1 and after 10 minutes, then the source counts as failed |
+| The author or the verifier of an `ask` | the worker of that question | its output grows | stopped and asked again at once; if that one is lost too, again after 10 seconds and after 1 minute, two sessions each time. Then the question ends with `infra`, or with `timeout` if its time is over before that. That is never an attempt, and never a verdict |
+| The worker of an `ask` | `ask wait` and `ask show`, through the lock that the system drops when it ends, and the time it began | the lock | whoever looks stops what it left running, and says `infra`. A worker that still holds its lock five minutes after its time was over hangs: it is stopped, and the question ends with `timeout` |
 | The driver of a batch | the system, which drops its lock when it ends | the lock | the next `batch run` stops what it left running, writes its log entry, and goes on |
 | An operation in a chat | the person; `status` shows it | - | it stays open with its drafts until a person uses `op abandon` |
 | A write | the next command that writes | - | undone, or finished if it was already committed |
@@ -38,13 +40,13 @@ Measured with real sessions (Claude Code 2.1.358): while one writes, a sign come
 
 If a session says that it waits before it asks Claude again, that time is added. Time in which the watcher itself was held up, or the computer slept, counts for 5 seconds at most.
 
-There are also hard limits, which hold for a session that is alive but does not finish: `verify_minutes` and `ingest_minutes` in `llm-wiki.yaml`.
+There are also hard limits, which hold for a session that is alive but does not finish: `verify_minutes`, `ingest_minutes` and `ask_minutes` in `llm-wiki.yaml`. The last one covers all attempts of one question.
 
 A session that gave its result and does not end is stopped after 30 seconds, and its result counts.
 
 ## How a session is found again
 
-Every session gets an id before it starts. The batch writes the id down first, and every program below the session has it in its environment (`LLM_WIKI_SESSIONS`), also when the session itself is gone. So three questions have an answer after any crash:
+Every session gets an id before it starts. The batch writes the id down first (for a question from outside it is the id of the question), and every program below the session has it in its environment (`LLM_WIKI_SESSIONS`), also when the session itself is gone. So three questions have an answer after any crash:
 
 - **What still runs?** Every program with this id in that variable. It is asked to end, and killed if it does not. A chat in which somebody looks at an old session does not have it, and stays.
 - **Whose operation is this?** An operation keeps the id of the session that began it. The clean-up abandons only operations of its own sessions, and never one that a person began, not even for the same source.
@@ -63,6 +65,33 @@ What kind of trouble it was is decided in one place, also when a verifier had it
 | A person works in the wiki | stops, and leaves the work of that person alone. Not the fault of the source |
 | The source is too long for Claude, three failed rounds, time over, no page | the source counts as failed, the batch goes on. After two failures a person has to ask for another try |
 | Three failed rounds, and the last was about neutrality | the source counts as failed, and the batch pauses |
+
+## How an answer gets out
+
+A question from outside the wiki is answered by a worker of its own. What its author session says is a draft, and stays one until all of this holds:
+
+1. The page it would become passes every check that a filed page passes, and names the cited pages that are out of date.
+2. A second session, started for this draft alone, ended in good order and gave a verdict in the right form, with all four of coverage, staleness, citations and contradictions clean and no finding.
+3. No cited page has changed since before the author began. If one has, the attempt is void and does not count; after three of those the answer is `busy`.
+
+The verifier gets everything that is kept: the text, and the summary, the topic and the tags that the wiki's lists show. A verdict that says "not clean" counts even if the rest of it cannot be read; another verifier is asked only when one gave no verdict at all.
+
+"The wiki has nothing about it" is a claim too, so the second session checks it like an answer.
+
+Nothing that a session wrote gets out in another way. With "no answer" the one who asked gets fixed sentences only; the drafts, the findings and what a broken session said are for a person (`ask show <id> --attempts`, and `worker.log` of the question).
+
+Then the answer gets a receipt with the hashes of the question, the answer and every cited page. `ask wait`, `ask show`, `queue show` and `op begin file` read an answer only together with its receipt, and refuse one that does not fit. Filing takes the text from the queue; nobody types it again.
+
+The reasons for "no answer" are:
+
+| Reason | What it means |
+|---|---|
+| `no_baseline` | nobody has signed off the sources of this wiki yet |
+| `no_content` | the wiki has nothing about it, as far as two sessions could see, or it has no source yet |
+| `not_verified` | three drafts did not pass |
+| `timeout` | the time for one question was over |
+| `busy` | somebody works on the wiki right now, or changed the cited pages again and again |
+| `infra` | Claude could not be reached, or the worker died; this says nothing about the wiki |
 
 ## The states
 
@@ -119,3 +148,14 @@ What kind of trouble it was is decided in one place, also when a verifier had it
 | paused | a page kept drifting from its source; what taught it that has to be repaired first | (end) | nothing: it had ended |
 | stopped | a limit was reached, Claude could not be reached, or somebody ended it | (end) | nothing: it had ended |
 | cut off | its driver died; the next one wrote this down | (end) | nothing: it had ended |
+
+### A question
+
+| State | What it means | What can follow | After a crash |
+|---|---|---|---|
+| begun | it is written down, and its worker starts | writing, refused | whoever waits for the answer finds the worker gone, stops what it left running, and says `infra` |
+| writing | a session reads the wiki and drafts the answer | checking, refused | the same |
+| checking | code checks the draft: its form, its links, and whether a page it cites is out of date | judging, writing, refused | the same |
+| judging | a second session compares the draft with the pages | writing, answered, refused | the same. If the answer is in the queue already, it was verified and stays there |
+| answered | the verifier found nothing; the answer has a receipt and waits in the queue to be filed | (end) | nothing: it had ended |
+| refused | there is no verified answer, and the reason is written down | (end) | nothing: it had ended |

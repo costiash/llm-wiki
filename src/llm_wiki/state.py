@@ -148,9 +148,9 @@ def parse_pages_ledger(vault: Vault, data: bytes | None) -> dict[str, str]:
     return ledger
 
 
-def with_result(ops_ledger: bytes | None, result: Mapping[str, object]) -> bytes:
-    """Return the content of ops.jsonl with one more line."""
-    existing = ops_ledger or b""
+def with_result(ledger: bytes | None, result: Mapping[str, object]) -> bytes:
+    """Return the content of a file such as ops.jsonl with one more line."""
+    existing = ledger or b""
     if existing and not existing.endswith(b"\n"):
         existing += b"\n"
     return existing + (json.dumps(result, ensure_ascii=False) + "\n").encode()
@@ -221,6 +221,10 @@ class Operation:
     newer: str | None = None
     # An answer: the question, word for word.
     question: str | None = None
+    # The id of a queued answer that is being filed.
+    queued: str | None = None
+    # The page that the tool made of it, which keeps this name.
+    answer: str | None = None
     # Files in staging that the tool wrote itself: name -> sha256.
     made: dict[str, str] = field(default_factory=dict)
     # The hashes such files had before, while they are being replaced. A crash can leave either in staging.
@@ -236,7 +240,8 @@ class Operation:
         return type(self.failed_rounds) is int and all(
             isinstance(part, dict) and all(isinstance(value, str) for value in part.values()) for part in texts
         ) and all(isinstance(value, (str, type(None))) for value in (
-            self.source, self.supersedes, self.newer, self.question, self.session, self.no_verdict, self.trouble))
+            self.source, self.supersedes, self.newer, self.question, self.queued, self.answer, self.session,
+            self.no_verdict, self.trouble))
 
     @property
     def holder(self) -> Holder:

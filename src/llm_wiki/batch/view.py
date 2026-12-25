@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import shutil
-import subprocess
 import time
 import uuid
 from collections.abc import Sequence
 
-from llm_wiki import protocol
+from llm_wiki import background, protocol
 from llm_wiki.batch.record import MAX_FAILURES, Choice, failures, is_running, load, look, names, signs, waiting
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.paths import Vault
@@ -66,14 +64,7 @@ def detach(wiki: Wiki, arguments: Sequence[str]) -> str:
     vault.batch.mkdir(parents=True, exist_ok=True)
     name = uuid.uuid4().hex[:12]
     output = vault.batch / f"run-{name}.log"
-    command = [str(vault.launcher), "batch", "run", "--name", name, *arguments]
-    # In a scope of its own the system does not end it together with the terminal, for example when memory runs out.
-    scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect"]
-    if shutil.which(scope[0]) and _works([*scope, "true"]):
-        command = [*scope, *command]
-    with output.open("wb") as file:
-        process = subprocess.Popen(command, cwd=vault.root, stdin=subprocess.DEVNULL, stdout=file, stderr=file,
-                                   start_new_session=True)
+    process = background.start(vault, ["batch", "run", "--name", name, *arguments], output)
     until = time.monotonic() + START_SECONDS
     while time.monotonic() < until:
         over = process.poll() is not None
@@ -83,16 +74,8 @@ def detach(wiki: Wiki, arguments: Sequence[str]) -> str:
         if over:
             break
         time.sleep(0.1)
-    said = output.read_text(encoding="utf-8", errors="replace").strip()
-    why = said[-1000:].removeprefix("llm-wiki: ") or "it said nothing"
-    raise (RefusedError if process.poll() == 1 else WikiError)(f"the batch did not start: {why}")
-
-
-def _works(command: Sequence[str]) -> bool:
-    try:
-        return subprocess.run(command, capture_output=True, timeout=10, check=False).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+    raise (RefusedError if process.poll() == 1 else WikiError)(
+        f"the batch did not start: {background.last_words(output)}")
 
 
 def arguments(choice: Choice) -> list[str]:

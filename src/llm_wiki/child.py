@@ -64,11 +64,12 @@ class Question:
     schema: Mapping[str, object]
     model: str
     agent: str | None = None
+    effort: str = "medium"
 
 
-def judge(vault: Vault, question: Question, *, seconds: float) -> Answer:
+def judge(vault: Vault, question: Question, *, seconds: float, signs: Path | None = None) -> Answer:
     """Ask a judge and wait for the answer."""
-    return judge_all(vault, [question], seconds=seconds)[0]
+    return judge_all(vault, [question], seconds=seconds, signs=signs)[0]
 
 
 def judge_all(
@@ -128,7 +129,7 @@ def _start(root: Path, question: Question) -> Session:
         "--strict-mcp-config", "--disallowedTools", "mcp__*",
         "--permission-mode", "dontAsk",
         "--setting-sources", "project",
-        "--model", question.model, "--effort", "medium",
+        "--model", question.model, "--effort", question.effort,
         *OUTPUT,
         "--json-schema", json.dumps(question.schema),
         # With the hooks, the text for the start of a session would reach the judge.

@@ -128,7 +128,29 @@ def author(source: str) -> int:  # noqa: C901, PLR0912, PLR0915 - one step per w
     return 0
 
 
-def main() -> int:  # noqa: C901 - one step per way to behave
+def asked(agent: str) -> int:
+    """Play a part in answering a question. FAKE_ASK: agent -> what its sessions do, one after the other; the last one
+    goes on for ever. Each is a set of fields for the result, and `exit`, `hang`, `kill` and `run` (a command)."""
+    calls = Path(f"fake-ask-{agent}")
+    before = calls.read_text().splitlines() if calls.exists() else []
+    calls.write_text("\n".join([*before, json.dumps({"arguments": sys.argv[1:], "stdin": sys.stdin.read()})]))
+    todo = json.loads(os.environ["FAKE_ASK"])[agent]
+    does = todo[min(len(before), len(todo) - 1)]
+    say(type="system", subtype="init", tools=["Read", "Glob", "Grep", "StructuredOutput"])
+    if "run" in does:
+        subprocess.run(["sh", "-c", does.pop("run")], check=True)
+    if does.pop("kill", False):  # the worker, which started this
+        os.kill(os.getppid(), signal.SIGKILL)
+        time.sleep(300)
+    if does.pop("hang", False):
+        Path(f"fake-ask-hangs-{agent}").write_text(str(os.getpid()))
+        time.sleep(300)
+    code = does.pop("exit", 0)
+    say(**{"type": "result", "subtype": "success", "is_error": False, **does})
+    return int(code)
+
+
+def main() -> int:  # noqa: C901, PLR0912 - one step per way to behave
     if sys.argv[1:] == ["--version"]:
         sys.stdout.buffer.write(os.fsencode(os.environ.get("FAKE_VERSION", "2.1.354 (Claude Code)")))
         return 0
@@ -136,6 +158,8 @@ def main() -> int:  # noqa: C901 - one step per way to behave
         return author(sys.argv[2].split()[1])
     mode = os.environ.get("FAKE_CLAUDE", "good")
     agent = f"-{sys.argv[sys.argv.index('--agent') + 1]}" if "--agent" in sys.argv else ""
+    if mode == "ask":
+        return asked(agent.removeprefix("-"))
     Path(f"fake-claude-call{agent}.json").write_text(json.dumps({"arguments": sys.argv[1:], "stdin": sys.stdin.read(),
                                                          "memory": os.environ.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY")}))
     if mode.startswith("hang"):

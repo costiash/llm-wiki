@@ -107,6 +107,17 @@ class Vault:
     def queue(self) -> Path:
         return self.state / "queue"
 
+    def queued(self, ask: str) -> Path:
+        return self.queue / f"{ask}.json"
+
+    @property
+    def queue_drops(self) -> Path:
+        return self.state / "queue-drops.log"
+
+    @property
+    def asks(self) -> Path:
+        return self.root / ".work" / "asks"
+
     @property
     def batch(self) -> Path:
         return self.root / ".work" / "batch"

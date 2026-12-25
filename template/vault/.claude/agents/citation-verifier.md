@@ -11,7 +11,7 @@ The message names the draft and gives the question. The rules are in `.claude/ru
 
 1. Read the draft, whole.
 2. Take every sentence under `## Factual grounding`. Open each page it links to and find the passage that says it. Compare the finding, the numbers, the group it is about and the hedges. If you did not find a passage, the claim is not supported. Never judge from the name of a page, or from what you know yourself.
-3. Take every claim under `## Synthesis`. Name for yourself the facts above it that it follows from.
+3. Take every claim under `## Synthesis`. Name for yourself the facts above it that it follows from. Then take every sentence under `## Caveats`: what it says about a page, or says that a page does not hold, has to be true of that page, and clear enough that nobody can read it as something else.
 4. Follow every link to a derived page to the pages that one cites.
 5. Look for derived pages on nearly the same question: search `wiki/derived/` for the words the question turns on. Read those that come close, and see whether the draft contradicts one or should name it.
 6. Does the draft answer the question that was asked?

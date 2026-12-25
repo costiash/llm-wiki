@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import fcntl
-import os
-import time
 from collections import Counter
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
+from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from llm_wiki import pages, protocol, signoff, sources, state
+from llm_wiki import background, pages, protocol, signoff, sources, state
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.log import one_line
 from llm_wiki.paths import Vault
@@ -148,24 +145,9 @@ def names(rows: Sequence[Source]) -> str:
     return "\n".join(f"  {row.id}  {row.path}  {one_line(row.title)}" for row in rows)
 
 
-@contextmanager
-def driving(vault: Vault) -> Iterator[None]:
-    """Hold the lock of the batch. The system drops it when this process ends, however it ends."""
-    vault.batch.mkdir(parents=True, exist_ok=True)
-    fd = os.open(vault.batch / "lock", os.O_RDWR | os.O_CREAT, 0o666)
-    try:
-        deadline = time.monotonic() + 2  # `batch status` holds it for a moment to look
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise RefusedError("a batch is running already; `batch status` shows it") from None
-                time.sleep(0.05)
-        yield
-    finally:
-        os.close(fd)
+def driving(vault: Vault) -> AbstractContextManager[None]:
+    """Hold the lock of the batch."""
+    return background.holding(vault.batch / "lock", "a batch is running already; `batch status` shows it")
 
 
 def look(vault: Vault) -> tuple[Batch | None, bool]:
@@ -177,14 +159,4 @@ def look(vault: Vault) -> tuple[Batch | None, bool]:
 
 
 def is_running(vault: Vault) -> bool:
-    try:
-        fd = os.open(vault.batch / "lock", os.O_RDWR)
-    except FileNotFoundError:
-        return False
-    try:
-        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return True
-    finally:
-        os.close(fd)
-    return False
+    return background.is_held(vault.batch / "lock")

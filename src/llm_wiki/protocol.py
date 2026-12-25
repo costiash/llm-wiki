@@ -122,7 +122,33 @@ BATCH = Machine("A batch", {
     CUT_OFF: State("its driver died; the next one wrote this down"),
 })
 
-MACHINES = (WRITE, OPERATION, SESSION, SOURCE, BATCH)
+# A question from outside. A worker of its own answers it, and holds a lock that the system drops when the worker ends.
+BEGUN, WRITING, CHECKING, JUDGING, REFUSED = "begun", "writing", "checking", "judging", "refused"
+_LOST_ASK = "whoever waits for the answer finds the worker gone, stops what it left running, and says `infra`"
+ASK = Machine("A question", {
+    BEGUN: State("it is written down, and its worker starts", (WRITING, REFUSED), _LOST_ASK),
+    WRITING: State("a session reads the wiki and drafts the answer", (CHECKING, REFUSED), "the same"),
+    CHECKING: State("code checks the draft: its form, its links, and whether a page it cites is out of date",
+                    (JUDGING, WRITING, REFUSED), "the same"),
+    JUDGING: State("a second session compares the draft with the pages", (WRITING, ANSWERED, REFUSED),
+                   "the same. If the answer is in the queue already, it was verified and stays there"),
+    ANSWERED: State("the verifier found nothing; the answer has a receipt and waits in the queue to be filed"),
+    REFUSED: State("there is no verified answer, and the reason is written down"),
+})
+
+# Why there is no answer.
+NO_BASELINE, NO_CONTENT, NOT_VERIFIED, TIMEOUT, BUSY, INFRA = (
+    "no_baseline", "no_content", "not_verified", "timeout", "busy", "infra")
+REASONS = {
+    NO_BASELINE: "nobody has signed off the sources of this wiki yet",
+    NO_CONTENT: "the wiki has nothing about it, as far as two sessions could see, or it has no source yet",
+    NOT_VERIFIED: "three drafts did not pass",
+    TIMEOUT: "the time for one question was over",
+    BUSY: "somebody works on the wiki right now, or changed the cited pages again and again",
+    INFRA: "Claude could not be reached, or the worker died; this says nothing about the wiki",
+}
+
+MACHINES = (WRITE, OPERATION, SESSION, SOURCE, BATCH, ASK)
 
 
 def table(machine: Machine) -> str:

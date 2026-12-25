@@ -38,7 +38,7 @@ If `CHARTER.md` names a focus question, an answer may take it up.
 
 Ask the person whether the answer should be filed as a page, unless they said so already. Nobody but them decides that.
 
-The question is what the person wants to know, word for word, without what they said about filing: "Does rye rise faster? File it." is the question "Does rye rise faster?".
+The question is what the person wants to know, word for word but on one line, without what they said about filing: "Does rye rise faster? File it." is the question "Does rye rise faster?".
 
 **If not**, log the question:
 

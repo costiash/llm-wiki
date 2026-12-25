@@ -23,11 +23,13 @@ The tool is `.llm-wiki/bin/llm-wiki`:
 - `op …`: the steps of an ingest and of filing an answer. `/wiki-ingest` and `/wiki-query` say how they go together. Only one operation runs at a time; `status` names it. `op drop --op <id> <page>` takes a draft out of the staging folder
 - `lint …`: the steps of a lint pass, which finds and repairs what went wrong over time. `/wiki-lint` says how they go together
 - `batch …`: ingest every source without a page, one after the other. `/wiki-batch-ingest` starts it; `batch status` shows how it goes
+- `ask …`: how a session of the project asks a question and gets a checked answer. In here, `/wiki-query` is for that
+- `queue …`: the checked answers from the project that wait to be filed. `/wiki-file-reviewed` goes through them; `queue drop <id> --reason <text>` takes one out
 - `baseline declare`, `checkpoint`, `op abandon`: a person decides about these. Offer them, and never answer for the person
 - `doctor`: check that everything the wiki needs works
 - `recover`: undo a write that a crash cut off
 
-A person starts an ingest with `/wiki-ingest <source>`, many of them with `/wiki-batch-ingest`, a question with `/wiki-query <question>`, and a lint pass with `/wiki-lint`. Drafts go into the staging folder the tool names, `.work/ops/<operation>/staging/`, and nowhere else.
+A person starts an ingest with `/wiki-ingest <source>`, many of them with `/wiki-batch-ingest`, a question with `/wiki-query <question>`, the filing of answers from the project with `/wiki-file-reviewed`, and a lint pass with `/wiki-lint`. Drafts go into the staging folder the tool names, `.work/ops/<operation>/staging/`, and nowhere else.
 
 If a rule or the tool refuses something, tell the person. Do not look for a way around it.
 

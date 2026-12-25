@@ -110,8 +110,8 @@ def pattern(text: str, *, in_folder: bool = False) -> re.Pattern[str]:
         if text[at] == "[" and (match := re.compile(r"\[([!^]?)(\]?(?:\[:\w+:\]|[^\]])*)\]").match(text, at)):
             at = match.end()
             parts = [part for part in re.split(r"(\[:\w+:\])", match[2]) if part]
-            sets = [f"[{_CLASSES[part[2:-2]] if part.startswith('[:') else _in_set(part)}]" for part in parts
-                    if not part.startswith("[:") or part[2:-2] in _CLASSES]
+            inner = [_CLASSES.get(part[2:-2], "") if part.startswith("[:") else _in_set(part) for part in parts]
+            sets = [f"[{text}]" for text in inner if text]
             one = f"(?:{'|'.join(sets)})" if sets else "(?!)"
             found += f"(?!{one})." if match[1] else one
             continue
@@ -121,7 +121,9 @@ def pattern(text: str, *, in_folder: bool = False) -> re.Pattern[str]:
 
 
 def _in_set(text: str) -> str:
-    return re.sub(r"([\\\[\]^&~|])", r"\\\1", plain(text))
+    # A range such as z-a holds nothing.
+    text = re.sub("(.)-(.)", lambda match: match[0] if match[1] <= match[2] else "", plain(text), flags=re.DOTALL)
+    return re.sub(r"([\\\[\]^&~|])", r"\\\1", text)
 
 
 def deep_pattern(text: str, *, hidden: bool = False) -> re.Pattern[str]:

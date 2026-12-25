@@ -34,14 +34,17 @@ class Commit:
 
 def begin(  # noqa: PLR0913 - what an operation is about differs from kind to kind
     wiki: Wiki, kind: str, subject: str, *, source: str | None = None, supersedes: str | None = None,
-    newer: str | None = None, question: str | None = None, files: Mapping[str, bytes] | None = None,
+    newer: str | None = None, question: str | None = None, queued: str | None = None,
+    files: Mapping[str, bytes] | None = None, drafts: Mapping[str, bytes] | None = None,
 ) -> Operation:
-    """Take the operation lock and make a staging folder. `files` go into the operation's folder."""
+    """Take the operation lock and make a staging folder. `files` go beside it, `drafts` into it."""
     vault = wiki.vault
     with tx.writing(vault):
         current = state.holder(vault)
         if current:
             raise RefusedError(f"the wiki is busy: {current}")
+        if queued and not vault.queued(queued).is_file():  # somebody took it out since it was read
+            raise RefusedError(f"no answer {queued} waits to be filed any more")
         # Without a lock, every folder here belongs to an operation that has ended.
         for folder in vault.ops.iterdir() if vault.ops.is_dir() else ():
             if folder.is_dir() and not folder.is_symlink():
@@ -49,10 +52,13 @@ def begin(  # noqa: PLR0913 - what an operation is about differs from kind to ki
         now = wiki.now()
         operation = Operation(f"{now:%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}", kind, log.one_line(subject),
                               clock.stamp(now), source=source, supersedes=supersedes, newer=newer,
-                              question=question, session=session.running_in())
+                              question=question, queued=queued, session=session.running_in(),
+                              answer=next(iter(drafts)).removesuffix(".md") if queued and drafts else None)
         vault.staging(operation.id).mkdir(parents=True)
         for name, data in (files or {}).items():
             state.write_new(vault.staging(operation.id).parent / name, data)
+        for name, data in (drafts or {}).items():
+            state.write_new(vault.staging(operation.id) / name, data)
         state.save_operation(vault, operation)
         # An empty lock file is a begin that died before it wrote its name.
         vault.op_lock.unlink(missing_ok=True)
@@ -129,7 +135,7 @@ def drop(wiki: Wiki, op_id: str, name: str) -> Path | None:
         there = {path.relative_to(staging).as_posix(): path for path in staging.rglob("*")
                  if path.is_symlink() or not path.is_dir()}
         name = name if name in there else _at(vault, name, there) or f"{_slug(vault, op_id, name)}.md"
-        if not rules.of(operation).can_drop(name):
+        if not rules.of(operation).can_drop(operation, name):
             raise RefusedError(f"{name} is no draft; the operation needs it")
         slug = name.removesuffix(".md")
         aside = _aside(vault, op_id) / slug.replace("/", "_")
@@ -384,7 +390,7 @@ def fail_round(
     left = MAX_FAILED_ROUNDS - operation.failed_rounds
     if left > 0:
         raise RefusedError(f"{error}\nrounds left: {left}") from error
-    _abandon(wiki, writer, operation.holder, f"{MAX_FAILED_ROUNDS} failed rounds", _about(operation))
+    _abandon(wiki, writer, operation.holder, f"{MAX_FAILED_ROUNDS} failed rounds", about(operation))
     drafts = wiki.vault.staging(operation.id)
     raise RefusedError(f"{error}\nThat was the last round. The operation is abandoned; the drafts are in {drafts} "
                        "until the next operation begins.") from error
@@ -436,7 +442,7 @@ def commit(
                           [*own.lines(operation, created, updated, traced), *verdicts, *lines])
         record: dict[str, object] = {"created": created, "updated": updated}
         record |= {"traced": traced} if traced else {}
-        record |= _about(operation)
+        record |= about(operation)
         record |= {"verdicts": said} if said else {}
         # A line the tool adds does not vouch for the rest of a page that somebody changed by hand.
         ledger = state.load_pages_ledger(vault)
@@ -499,18 +505,19 @@ def closing(wiki: Wiki, current: state.Holder, result: str, details: Mapping[str
     }
 
 
-def _about(operation: Operation) -> dict[str, object]:
+def about(operation: Operation) -> dict[str, object]:
     """Return what the line in ops.jsonl says about the way an operation went. A batch reads it."""
     return {**({"source": operation.source} if operation.source else {}),
             **({"sent_back": operation.sent_back} if operation.sent_back else {}),
             **({"session": operation.session} if operation.session else {}),
+            **({"queued": operation.queued} if operation.queued else {}),
             **({"no_verdict": operation.no_verdict, "trouble": operation.trouble} if operation.no_verdict else {})}
 
 
 def _abandon(
-    wiki: Wiki, writer: tx.Writer, current: state.Holder, reason: str, about: Mapping[str, object],
+    wiki: Wiki, writer: tx.Writer, current: state.Holder, reason: str, known: Mapping[str, object],
 ) -> None:
-    writer.apply(closing(wiki, current, protocol.ABANDONED, {"reason": log.one_line(reason), **about}))
+    writer.apply(closing(wiki, current, protocol.ABANDONED, {"reason": log.one_line(reason), **known}))
 
 
 def abandon(wiki: Wiki, op_id: str, reason: str) -> None:
@@ -525,10 +532,10 @@ def abandon(wiki: Wiki, op_id: str, reason: str) -> None:
             raise RefusedError(f"operation {op_id} is not open: it was finished or abandoned")
         if current.id != op_id:
             raise RefusedError(f"operation {op_id} is not the open one; the lock is held by {current}")
-        about: dict[str, object] = {}
+        known: dict[str, object] = {}
         with contextlib.suppress(WikiError):  # a damaged record is one of the reasons to end an operation
-            about = _about(state.load_operation(wiki.vault, op_id))
-        _abandon(wiki, writer, current, reason, about)
+            known = about(state.load_operation(wiki.vault, op_id))
+        _abandon(wiki, writer, current, reason, known)
 
 
 def decline(wiki: Wiki, question: str, why: str) -> None:

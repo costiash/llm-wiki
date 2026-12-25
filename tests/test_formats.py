@@ -496,6 +496,9 @@ def test_a_field_of_a_person_stays_as_it_is_written() -> None:
 @pytest.mark.parametrize(("question", "line"), [
     ("Does [[levain]] rest?", "Does [[levain]] rest?"), ("## Rye", "\\## Rye"), ("``` rye", "\\``` rye"),
     ("~~~ rye", "\\~~~ rye"), ("- ``` rye", "- \\``` rye"), ("# Rye", "# Rye"), ("Rye ## x ``` y", "Rye ## x ``` y"),
+    ("Is a<b, and 5% of <LOD?", "Is a<b, and 5% of <LOD?"), ("Rye <!-- x", "Rye \\<!-- x"),
+    ("<b>rye</b>", "\\<b>rye\\</b>"),
+    ("Rye %%% x", "Rye %\\%\\% x"), ("Is `<b>` a tag?", "Is `<b>` a tag?"), ("\\\\<b> \\<i>", "\\\\\\<b> \\<i>"),
 ])
 def test_a_question_is_quoted(question: str, line: str) -> None:
     assert pages.on_one_line(question) == line

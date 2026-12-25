@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from llm_wiki import ops, pages, signoff, sources, state, tx
+from llm_wiki.ask import record as questions
 from llm_wiki.batch import record
 from llm_wiki.errors import WikiError
 from llm_wiki.log import one_line
@@ -83,8 +84,9 @@ def last_lint(wiki: Wiki) -> list[str]:
 
 
 def _queued(wiki: Wiki) -> list[str]:
-    count = sum(1 for _ in wiki.vault.queue.glob("*.json"))
-    return [f"Answers waiting to be filed: {count}."] if count else []
+    count, asked = sum(1 for _ in wiki.vault.queue.glob("*.json")), questions.running(wiki.vault)
+    return [*([f"Answers waiting to be filed: {count}. `/wiki-file-reviewed` goes through them."] if count else []),
+            *([f"Questions from the project being answered: {', '.join(asked)}."] if asked else [])]
 
 
 def _baseline(wiki: Wiki) -> list[str]:

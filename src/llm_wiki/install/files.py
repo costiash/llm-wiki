@@ -78,7 +78,8 @@ def render(settings: str, folder: str, today: str, *, with_project: bool) -> Ins
         # What must stay in the settings files, so that doctor sees when a rule is gone.
         "deny": {side: json.loads(contents[SETTINGS])["permissions"]["deny"]
                  for side, contents in (("vault", vault), ("project", project)) if contents},
-        "guard": json.loads(vault[SETTINGS])["hooks"]["PreToolUse"],
+        "guard": {side: json.loads(contents[SETTINGS])["hooks"]["PreToolUse"]
+                  for side, contents in (("vault", vault), ("project", project)) if contents},
         "guidance": {path: {"sha256": sha256(data), "bytes": len(data), "lines": data.count(b"\n")}
                      for path, data in vault.items() if path.startswith("guidance/")},
     })
