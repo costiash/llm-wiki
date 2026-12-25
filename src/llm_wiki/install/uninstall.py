@@ -94,7 +94,7 @@ def _remove(found: Plan, path: Path, digest: str) -> None:
 
 def _settings(found: Plan, project: Path, merged: dict[str, Any]) -> None:
     now = state.read_bytes(project / SETTINGS)
-    after = project_side.take_out(project, now, merged)
+    after = project_side.take_out(project, now, upgrade.all_ours(found.vault, now, merged))
     if now is not None:
         found.changes[project / SETTINGS] = Change(now, after)
     for copy in sorted(found.vault.backup.glob("settings-*.json")):

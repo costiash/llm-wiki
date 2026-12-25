@@ -24,6 +24,7 @@ from llm_wiki.ask import record as asks
 from llm_wiki.batch import record as batches
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.install import adopt, align, doctor, files, init, merge, observe, uninstall, upgrade
+from llm_wiki.install import project as project_side
 from llm_wiki.paths import Vault
 from llm_wiki.state import Wiki
 
@@ -1523,8 +1524,10 @@ def test_a_second_group_with_our_hook_stays(
         wiki = state.open_wiki(shop / "notes")
     else:
         newer(monkeypatch, tmp_path)
-    for _ in range(2):
-        upgrade.run(wiki)
+    for number in range(2):
+        said = "\n".join(upgrade.run(wiki))
+        assert ("your own rule Edit(/llm-wiki/.obsidian/**) is for a folder that is gone" in said) == (
+            why == "another name" and number == 0)
         settings = json.loads(path.read_text())
         groups = [group for group in settings["hooks"]["PreToolUse"] if "llm-wiki" in str(group)]
         assert [group.get("matcher") for group in groups] == [
@@ -1596,6 +1599,31 @@ def test_a_record_older_than_the_settings_leaves_no_hook(
     assert len([command for command in commands(path) if "llm-wiki" in command]) == 1
     uninstall.run(uninstall.plan(wiki.vault))
     assert "llm-wiki" not in "\n".join(commands(path))
+
+
+def test_uninstall_takes_what_a_newer_version_wrote(
+    shop: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    wiki, path = setup(shop), shop / files.SETTINGS
+    before = json.loads(path.read_text())["permissions"]["deny"][0]
+    record = wiki.vault.installed.read_bytes()
+    template = newer(monkeypatch, tmp_path) / "project" / files.SETTINGS
+    template.write_text(template.read_text().replace("printf", "echo"))
+    upgrade.run(wiki)
+    wiki.vault.installed.write_bytes(record)
+    uninstall.run(uninstall.plan(wiki.vault))
+    assert "llm-wiki" not in "\n".join(commands(path))
+    assert json.loads(path.read_text())["permissions"]["deny"] == [before]
+
+
+def test_a_matcher_of_ours_that_is_a_pattern_does_not_pile_up(shop: Path) -> None:
+    ours = json.loads(OURS)
+    group = ours["hooks"]["PreToolUse"][0]
+    group["matcher"] += "|mcp__(a|b)__.*"
+    wiki = setup(shop)
+    now = (shop / files.SETTINGS).read_text().replace('|Monitor"', '|Monitor|mcp__(a|b)__.*"').encode()
+    new = json.dumps(ours).encode()
+    assert project_side.with_more_tools(wiki.vault, now, new, [group]) == new
 
 
 @pytest.mark.parametrize("place", ['"$CLAUDE_PROJECT_DIR"/packages/a/llm-wiki', "/srv/llm-wiki"])

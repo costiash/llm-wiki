@@ -90,12 +90,13 @@ def with_more_tools(vault: Vault, now: bytes | None, ours: bytes, before: list[A
     we wrote them."""
     settings = json.loads(ours)
     groups = settings["hooks"]["PreToolUse"]
-    known = {tool for group in [*before, *groups] if isinstance(group, dict)
-             for tool in str(group.get("matcher")).split("|")}
-    names, more = {*_gone(vault, now), vault.root.name}, []
+    whole = [group.get("matcher") for group in [*before, *groups] if isinstance(group, dict)]
+    known = {tool for matcher in whole for tool in str(matcher).split("|")}
+    names = {*_gone(vault, now), vault.root.name}
+    more: list[object] = []
     for name, matcher, _ in merge.hooks_with(now, _OUR_HOOK):
         left = merge.without_tools(matcher, known)
-        if name in names and left != "|" and left not in more:
+        if name in names and matcher not in whole and left not in ("|", *more):
             more.append(left)
     if not more:
         return ours
@@ -106,6 +107,12 @@ def with_more_tools(vault: Vault, now: bytes | None, ours: bytes, before: list[A
 def _gone(vault: Vault, now: bytes | None) -> set[str]:
     """Return the names of wikis that have entries, but no folder any more."""
     return {name for name in _named(now) if not os.path.lexists(vault.root.parent / name)}
+
+
+def dead_rules(vault: Vault, before: bytes | None, after: bytes | None) -> list[str]:
+    """Return the rules of a person that stay and are for a wiki whose folder is gone."""
+    gone = _gone(vault, before)
+    return [rule for rule in merge.listed(after, "permissions", "deny") if folder_in(rule) in gone]
 
 
 def folder_in(rule: object) -> str | None:

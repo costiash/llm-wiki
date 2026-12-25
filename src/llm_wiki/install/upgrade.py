@@ -276,7 +276,7 @@ def _project_side(plan: _Plan, made: Installation) -> dict[str, Any]:
     plan.replace(project, made.for_project, old["project"])
     now = state.read_bytes(project / SETTINGS)
     ours, record = made.project[SETTINGS], old["merged"]
-    fits = bool(record) and _same_entries(old, ours)
+    fits = bool(record) and same_entries(old, ours)
     claimed = project_side.claim(vault, now, ours, record, fits=fits)
     is_changed = bool(record or is_lost) and now is not None and merge.is_changed(now, claimed)
     # A lost record is written anew if it can be whole.
@@ -297,10 +297,22 @@ def _project_side(plan: _Plan, made: Installation) -> dict[str, Any]:
             plan.said.append(f"the entries of llm-wiki in {SETTINGS} were changed, gone or old, and are now those of "
                              f"this version.{stays} {', '.join(tx.name(vault, path) for path in copy)} has the file as "
                              "it was")
+    plan.said += [f"your own rule {rule} is for a folder that is gone, so it protects nothing any more"
+                  for rule in project_side.dead_rules(vault, now, merged.data)]
     return {"merged": merged.record, "folders": folders}
 
 
-def _same_entries(old: Mapping[str, Any], ours: bytes) -> bool:
+def all_ours(vault: Vault, now: bytes | None, record: dict[str, Any]) -> dict[str, Any]:
+    """Return the record of our entries with those that it does not know, because the settings are newer."""
+    try:
+        made = files.render(vault.config.read_text(encoding="utf-8"), vault.root.name, "", with_project=True)
+    except (OSError, ValueError, WikiError):  # an uninstall also works with damaged settings
+        return record
+    ours = made.project[SETTINGS]
+    return project_side.claim(vault, now, ours, record, fits=same_entries(installed(vault), ours))
+
+
+def same_entries(old: Mapping[str, Any], ours: bytes) -> bool:
     settings, before = json.loads(ours), [old.get(name) for name in ("deny", "guard")]
     now = [settings["permissions"]["deny"], settings["hooks"]["PreToolUse"]]
     return [lists.get("project") if isinstance(lists, dict) else None for lists in before] == now
