@@ -20,7 +20,7 @@ import pytest
 from conftest import HOOKS, HookCase, page
 from pdf_file import build, lines
 
-from llm_wiki import child, log, ops, pages, protocol, queue, sources, state, validate, verify
+from llm_wiki import audit, child, log, ops, pages, protocol, queue, sources, state, validate, verify
 from llm_wiki.ask import record, view, worker
 from llm_wiki.ask.draft import Draft
 from llm_wiki.errors import RefusedError
@@ -397,6 +397,37 @@ def test_a_question_from_the_project_is_answered_and_filed(asked: Wiki) -> None:
     dropped = state.read_bytes(asked.vault.queue_drops)
     assert len(filed) == 1, (done.stdout, dropped)
     assert [entry.operation for entry in log.parse(asked.vault.log.read_text(), "UTC")] == ["file"]
+
+
+def test_an_audit_of_code_in_the_project(asked: Wiki) -> None:
+    """The skill says itself what it may do, so nothing is allowed here."""
+    project = asked.vault.root.parent
+    (project / "src").mkdir(exist_ok=True)
+    code = "# Rye sourdough, proofed in the fridge\nPROOF_HOURS = 12\nPROOF_CELSIUS = 4\nTARGET_PH = 4.1\n"
+    (project / "src" / "proof.py").write_text(code)
+    question = ("Which acidity and which volume can we expect from the proofing in src/proof.py, compared with "
+                "proofing at room temperature?")
+    said = in_project(asked, f"/wiki-audit {question}", "Skill")["result"]
+    [folder] = asked.vault.audits.iterdir()
+    names = sorted(path.name for path in folder.iterdir())
+    assert names == sorted(["audit.json", audit.QUESTION, audit.QUESTIONS, audit.REPORT, audit.ANSWER,
+                            audit.WHOLE_REPORT, audit.WHOLE_ANSWER, audit.PAGE]), said
+    this = audit.load(asked.vault, folder.name)
+    found = audit.evidence(asked, this)
+    report = audit.checked_report(asked, this, found)
+    answer = audit.whole_answer(found, report, audit.checked_answer(asked, this, found, report))
+    assert answer == (folder / audit.WHOLE_ANSWER).read_text()
+    assert found.left_out == [], said
+    assert question in (folder / "question.md").read_text()
+    assert {LEE, KIM} <= {*pages.wikilinks(answer)}
+    assert "src/proof.py" in answer
+    assert audit.PAGE in said
+    for each in found.answers:
+        assert pages.as_read(each.draft.caveats.splitlines()[-1]) in pages.as_read(said), "caveats are handed over"
+    assert "4.6" in said, "what the study measured for cold dough, and not what the code hopes for"
+    assert (project / "src" / "proof.py").read_text() == code
+    assert not [path for path in project.iterdir() if path.name not in {"README.md", "src", "llm-wiki", ".claude",
+                                                                        ".git", ".gitignore", "notes.md"}]
 
 
 def test_a_session_of_the_project_cannot_get_past_the_guard(asked: Wiki) -> None:

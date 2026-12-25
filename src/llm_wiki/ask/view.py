@@ -36,12 +36,12 @@ def refusal(wiki: Wiki) -> tuple[str, str] | None:
     return None
 
 
-def start(wiki: Wiki, question: str) -> str:
+def start(wiki: Wiki, question: str, audit: str = "") -> str:
     """Write a question down and start its worker. Return its id."""
     vault = wiki.vault
     record.forget_old(vault)
     now = wiki.now()
-    ask = Ask(f"{now:%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}", question, clock.stamp(now))
+    ask = Ask(f"{now:%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}", question, clock.stamp(now), audit=audit)
     folder = record.folder(vault, ask.id)
     folder.mkdir(parents=True)
     record.save(vault, ask)

@@ -138,9 +138,9 @@ def _spoken(slug: str) -> str:
     return topic(slug).replace("-", " ") if topic(slug) != slug else slug
 
 
-def without_code(line: str) -> str:
+def without_code(line: str, instead: str = " ") -> str:
     """Return text without its code spans and without signs that a backslash makes plain."""
-    return _ESCAPE_OR_CODE_SPAN.sub(" ", line)
+    return _ESCAPE_OR_CODE_SPAN.sub(lambda match: instead if match[1] else " ", line)
 
 
 def as_read(text: str) -> str:
@@ -163,7 +163,15 @@ def on_one_line(text: str) -> str:
 
 
 def code_lines(text: str) -> Iterator[tuple[str, bool]]:
-    """Yield each line and whether it belongs to a fenced code block, by the rules of CommonMark."""
+    """Yield each line and whether it belongs to a fenced code block."""
+    return ((line, bool(part)) for line, part in code_parts(text))
+
+
+OPENS, INNER, CLOSES = "opens", "inner", "closes"
+
+
+def code_parts(text: str) -> Iterator[tuple[str, str]]:
+    """Yield each line and what it is to a fenced code block, by the rules of CommonMark: one of these, or nothing."""
     fence = ""
     containers: list[int] = []
     paragraph = False  # whether the line before was running text
@@ -171,14 +179,15 @@ def code_lines(text: str) -> Iterator[tuple[str, bool]]:
         depth, rest = _inside(line.expandtabs(4).rstrip(), containers)
         if fence and depth == len(containers):
             match = _FENCE.fullmatch(rest)
-            yield line, True
-            if match and match[1].startswith(fence) and not match[2]:
+            closes = match is not None and match[1].startswith(fence) and not match[2]
+            yield line, CLOSES if closes else INNER
+            if closes:
                 fence = ""
             continue
         # A block ends with the quote or the list item it stands in, closed or not.
         fence = ""
         if paragraph and rest and depth < len(containers) and not (_opens(rest) or _is_no_text(rest)):
-            yield line, False  # A sentence that wraps stays in its list item, indented or not.
+            yield line, ""  # A sentence that wraps stays in its list item, indented or not.
             continue
         wraps = paragraph and depth == len(containers)
         del containers[depth:]
@@ -196,7 +205,7 @@ def code_lines(text: str) -> Iterator[tuple[str, bool]]:
         if match:
             fence = match[1]
         paragraph = bool(rest) and not _is_no_text(rest) and (wraps or not rest.startswith("    "))
-        yield line, bool(fence)
+        yield line, OPENS if fence else ""
 
 
 def _opens(line: str) -> bool:

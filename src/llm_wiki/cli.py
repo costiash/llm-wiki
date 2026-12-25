@@ -15,6 +15,8 @@ from typing import Any
 
 from llm_wiki import (
     __version__,
+    audit,
+    audit_page,
     filing,
     hook,
     ingest,
@@ -317,14 +319,16 @@ def _show(said: Mapping[str, object]) -> None:
     print(json.dumps(said, ensure_ascii=False, indent=2))
 
 
-def _ask_start(_: argparse.Namespace) -> int:
+def _ask_start(options: argparse.Namespace) -> int:
     wiki, question = _wiki(), _question()
+    if options.audit:
+        audit.begin_question(wiki, audit.load(wiki.vault, options.audit), question)
     if refused := view_ask.refusal(wiki):
         reason, why = refused
         _show({"state": protocol.REFUSED, "question": question, "reason": reason,
                "meaning": protocol.REASONS[reason], "why": why})
         return RefusedError.exit_code
-    _show({"ask": view_ask.start(wiki, question), "state": protocol.BEGUN})
+    _show({"ask": view_ask.start(wiki, question, options.audit), "state": protocol.BEGUN})
     return 0
 
 
@@ -351,6 +355,66 @@ def _told(wiki: state.Wiki, ask: Ask) -> int:
 
 def _ask_work(options: argparse.Namespace) -> None:
     worker.work(_wiki(), options.ask)
+
+
+def _audit_init(_: argparse.Namespace) -> int:
+    wiki = _wiki()
+    if refused := view_ask.refusal(wiki):
+        reason, why = refused
+        _show({"state": protocol.REFUSED, "reason": reason, "meaning": protocol.REASONS[reason], "why": why})
+        return RefusedError.exit_code
+    begun = audit.begin(wiki)
+    _show({"audit": begun.id, "folder": str(begun.folder), "at_most": audit.MOST,
+           "at_once": min(audit.MOST, wiki.config.limits.ask_parallel)})
+    return 0
+
+
+def _audit_evidence(options: argparse.Namespace) -> int:
+    _, this, found = _audit_step(options)
+    _show({"audit": this.id, "answered": [answer.ask for answer in found.answers],
+           "left_out": [{"ask": each.ask, "question": each.question, "why": each.why} for each in found.left_out],
+           "pages": sorted(found.grounds), "only_in_caveats": sorted(found.pages - found.grounds)})
+    return 0 if found.answers else RefusedError.exit_code
+
+
+def _audit_step(options: argparse.Namespace) -> tuple[state.Wiki, audit.Audit, audit.Evidence]:
+    wiki = _wiki()
+    this = audit.load(wiki.vault, options.audit)
+    return wiki, this, audit.evidence(wiki, this)
+
+
+def _audit_validate(options: argparse.Namespace) -> None:
+    audit.checked_report(*_audit_step(options))
+    print("the report passes")
+
+
+def _audit_answer(options: argparse.Namespace) -> None:
+    step = _audit_step(options)
+    audit.checked_answer(*step, audit.checked_report(*step))
+    print("the answer passes")
+
+
+def _audit_render(options: argparse.Namespace) -> None:
+    wiki = _wiki()
+    this = audit.load(wiki.vault, options.audit)
+    for name in (audit.PAGE, audit.WHOLE_REPORT, audit.WHOLE_ANSWER):
+        (this.folder / name).unlink(missing_ok=True)  # what does not pass any more must not stay
+    found = audit.evidence(wiki, this)
+    step = wiki, this, found
+    question = this.read(audit.QUESTION)
+    checked = None
+    if found.answers:
+        report = audit.checked_report(*step)
+        checked = report, audit.checked_answer(*step, report)
+        text = audit.whole_answer(found, *checked)
+        state.replace_file(this.folder / audit.WHOLE_REPORT, audit.whole_report(found, report).encode())
+        state.replace_file(this.folder / audit.WHOLE_ANSWER, text.encode())
+        print(f"report: {this.folder / audit.WHOLE_REPORT}")
+    else:
+        text = "No checked answer came back.\n\n" + "".join(
+            f"- {each.question}: {each.why}\n" for each in found.left_out)
+    state.replace_file(this.folder / audit.PAGE, audit_page.render(wiki, this, question, found, checked).encode())
+    print(f"page: {this.folder / audit.PAGE}\n\n{text}", end="")
 
 
 def _queue_list(_: argparse.Namespace) -> None:
@@ -444,7 +508,8 @@ def _batch(parser: argparse.ArgumentParser) -> None:
 
 def _ask(parser: argparse.ArgumentParser) -> None:
     steps = _Steps(parser)
-    steps.step("start", _ask_start, "ask a question, which comes on standard input; prints its id")
+    steps.step("start", _ask_start, "ask a question, which comes on standard input; prints its id").add_argument(
+        "--audit", default="", metavar="<id>", help="the audit that it is a part of")
     wait = steps.step("wait", _ask_wait, f"wait for the answer; exits {view_ask.STILL_RUNNING} if it is not there yet")
     show = steps.step("show", _ask_show, "show how far a question is, or its answer")
     work = steps.step("work", _ask_work, "answer a question that is written down; `ask start` starts this itself")
@@ -453,6 +518,16 @@ def _ask(parser: argparse.ArgumentParser) -> None:
     wait.add_argument("--seconds", type=float, default=view_ask.WAIT_SECONDS, metavar="<seconds>",
                       help="not longer than this")
     show.add_argument("--attempts", action="store_true", help="show the drafts that did not pass; they are no answers")
+
+
+def _audit(parser: argparse.ArgumentParser) -> None:
+    steps = _Steps(parser)
+    steps.step("init", _audit_init, "begin an audit; prints its id and its folder")
+    evidence = steps.step("evidence", _audit_evidence, "look at the answers it got; prints what may be cited")
+    for step in (evidence, steps.step("validate", _audit_validate, "check the report"),
+                 steps.step("check-answer", _audit_answer, "check the report, and the answer made from it"),
+                 steps.step("render", _audit_render, "check both once more, and make a page of them")):
+        step.add_argument("audit", metavar="<id>")
 
 
 def _queue(parser: argparse.ArgumentParser) -> None:
@@ -528,6 +603,8 @@ def _parser() -> argparse.ArgumentParser:
     _ask(commands.add_parser("ask", help=text, description=text))
     text = "the checked answers that wait to be filed"
     _queue(commands.add_parser("queue", help=text, description=text))
+    text = "bring several checked answers together in one report"
+    _audit(commands.add_parser("audit", help=text, description=text))
     text = "sign off the sources, so that answers can be filed"
     baseline = commands.add_parser("baseline", help=text, description=text)
     declare = baseline.add_subparsers(dest="step", required=True, metavar="declare").add_parser("declare", help=text)

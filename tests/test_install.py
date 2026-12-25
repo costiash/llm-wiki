@@ -43,8 +43,8 @@ VAULT_FILES = {
     "raw/.gitkeep", "wiki/derived/.gitkeep", "wiki/index.md", "wiki/log.md", "wiki/.state/pages.json",
     "wiki/.state/sources.json",
 }
-PROJECT_FILES = {".claude/rules/llm-wiki.md", ".claude/settings.json", ".claude/skills/wiki-consult/SKILL.md",
-                 ".claude/skills/wiki-queue/SKILL.md"}
+PROJECT_FILES = {".claude/rules/llm-wiki.md", ".claude/settings.json", ".claude/skills/wiki-audit/SKILL.md",
+                 ".claude/skills/wiki-consult/SKILL.md", ".claude/skills/wiki-queue/SKILL.md"}
 WELL = child.Question("Well?", {}, "sonnet")
 
 
@@ -296,7 +296,6 @@ def test_every_file_is_filled_in_and_parses(installed: Wiki) -> None:
 def test_the_instructions_name_only_what_exists(installed: Wiki) -> None:
     root = installed.vault.root
     text = "\n".join(path.read_text() for path in [*root.rglob("*.md"), *(root.parent / ".claude").rglob("*.md")])
-    assert "/wiki-audit" not in text, "that comes later"
     assert len((root / "CLAUDE.md").read_text().splitlines()) < 200
     named = set(re.findall(r"`(/wiki-[a-z-]+)", text))
     skills = [*root.glob(".claude/skills/*/SKILL.md"), *root.parent.glob(".claude/skills/*/SKILL.md")]
@@ -306,7 +305,7 @@ def test_the_instructions_name_only_what_exists(installed: Wiki) -> None:
 def test_every_command_in_the_skills_is_one(installed: Wiki, capsys: pytest.CaptureFixture[str]) -> None:
     """Read each command as the tool does. A skill with a wrong option would only fail in the middle of the work."""
     seen = set()
-    commands = r"(?:\.llm-wiki/bin/llm-wiki |`)((?:op|lint|batch|add|checkpoint|ask|queue)\b[^`\n]*)"
+    commands = r"(?:\.llm-wiki/bin/llm-wiki |`)((?:op|lint|batch|add|checkpoint|ask|audit|queue)\b[^`\n]*)"
     root = installed.vault.root
     for path in [*root.glob(".claude/skills/*/SKILL.md"), *root.parent.glob(".claude/skills/*/SKILL.md")]:
         for found in re.findall(commands, path.read_text().split("\n---\n", 1)[1]):

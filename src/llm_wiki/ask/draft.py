@@ -51,7 +51,7 @@ class Draft:
                 isinstance(data[name], str) for name in _TEXTS) or not isinstance(data["tags"], list) or not all(
                 isinstance(tag, str) for tag in data["tags"]):
             raise ValueError("an answer that does not have the form it was asked for")
-        texts = {name: _clean(data[name]) for name in _TEXTS}
+        texts = {name: clean(data[name]) for name in _TEXTS}
         if re.fullmatch(r"(?:none|n/a)\.?", texts["factual_grounding"], re.IGNORECASE):
             texts["factual_grounding"] = ""
         lines = {name: log.one_line(texts[name]) for name in ("index_summary", "topic")}
@@ -98,7 +98,7 @@ class Draft:
         return pages.parse(slug, f"---\n{head}---\n{self.body(question)}")
 
 
-def _clean(text: str) -> str:
+def clean(text: str) -> str:
     """Take out what cannot be written, what a terminal obeys, or what nobody sees. Lines stay lines."""
     return "\n".join(_UNSEEN.sub("", line).rstrip()
                      for line in text.encode("utf-8", "backslashreplace").decode().replace("\r\n", "\n").split("\n")

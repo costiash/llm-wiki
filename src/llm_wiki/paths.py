@@ -119,6 +119,10 @@ class Vault:
         return self.root / ".work" / "asks"
 
     @property
+    def audits(self) -> Path:
+        return self.root / ".work" / "audits"
+
+    @property
     def batch(self) -> Path:
         return self.root / ".work" / "batch"
 

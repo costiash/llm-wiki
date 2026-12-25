@@ -45,6 +45,7 @@ class Ask:
     attempts: list[Attempt] = field(default_factory=list)
     # When its worker began, by a clock that nobody can set and that stands still while the machine sleeps.
     tick: float | None = None
+    audit: str = ""  # the audit that it is asked for, if any
 
     def move(self, to: str) -> None:
         self.state = ASK.move(self.state, to)
@@ -93,7 +94,7 @@ def load(vault: Vault, ask: str) -> Ask:
 
 def _is_sound(ask: Ask) -> bool:
     return isinstance(ask.state, str) and ask.state in ASK.states and all(
-        isinstance(text, str) for text in (ask.question, ask.started, ask.reason, ask.why)) and all(
+        isinstance(text, str) for text in (ask.question, ask.started, ask.reason, ask.why, ask.audit)) and all(
         isinstance(attempt.draft, dict) and isinstance(attempt.found_by, str) and isinstance(attempt.problems, list)
         and all(isinstance(text, str) for text in attempt.problems) for attempt in ask.attempts) and (
         ask.state != protocol.REFUSED or ask.reason in protocol.REASONS) and (
@@ -127,10 +128,25 @@ def running(vault: Vault) -> list[str]:
             and background.is_held(path / "lock")]
 
 
+def asked_for(vault: Vault, audit: str) -> list[Ask]:
+    """Return the questions of an audit, the first one first. This is written where its session cannot write."""
+    found = []
+    for path in sorted(vault.asks.glob("*")):
+        with contextlib.suppress(WikiError):  # one that is forgotten right now, or damaged and somebody else's
+            found.append(load(vault, path.name))
+    return [ask for ask in found if ask.audit == audit]
+
+
 def forget_old(vault: Vault) -> None:
-    """Delete what was asked long ago. The answers that passed are in the queue or in the wiki."""
-    for path in vault.asks.glob("*"):
-        with contextlib.suppress(FileNotFoundError):  # somebody else forgets it at the same moment
-            if ID.fullmatch(path.name) and not path.is_symlink() and not background.is_held(path / "lock") and (
-                    time.time() - path.stat().st_mtime > KEEP_DAYS * 86400):
-                shutil.rmtree(path, ignore_errors=True)
+    """Delete what was asked long ago, and the audits of that time. The answers that passed are in the queue or in the
+    wiki. A session in the project can write in the folder for audits, so whatever is odd in there stays."""
+    for home in (vault.asks, vault.audits):
+        paths: list[Path] = []
+        with contextlib.suppress(OSError, RuntimeError):  # RuntimeError: a link to itself, before Python 3.13
+            if home.resolve() == vault.root.resolve() / ".work" / home.name:
+                paths = list(home.glob("*"))
+        for path in paths:
+            with contextlib.suppress(OSError):  # somebody else forgets it at the same moment, or it is no folder
+                if ID.fullmatch(path.name) and not path.is_symlink() and not background.is_held(path / "lock") and (
+                        time.time() - path.stat().st_mtime > KEEP_DAYS * 86400):
+                    shutil.rmtree(path, ignore_errors=True)

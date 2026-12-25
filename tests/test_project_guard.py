@@ -280,11 +280,16 @@ TOOL doctor
 TOOL add a.md
 TOOL add https://example.com/a
 TOOL ask start <<'QUESTION' ⏎ Does rye rise? `rm x` $HOME ⏎ QUESTION
+TOOL ask start --audit a1 <<'QUESTION' ⏎ Does rye rise? `rm x` $HOME ⏎ QUESTION
 TOOL ask wait 20260102-030405-abcdef
 TOOL ask show 20260102-030405-abcdef
 TOOL queue list
 TOOL queue drop 20260102-030405-abcdef --reason "it is wrong"
 echo x > llm-wiki/.work/audits/a1/report.md
+llm-wiki/.llm-wiki/bin/llm-wiki audit init
+llm-wiki/.llm-wiki/bin/llm-wiki audit evidence a1
+llm-wiki/.llm-wiki/bin/llm-wiki audit check-answer a1
+llm-wiki/.llm-wiki/bin/llm-wiki audit render a1
 cat llm-wiki/.work/audits/a1/report.md
 if true; then echo a; fi; case x in a) echo ;; esac
 grep -rn "llm-wiki" . --include='*.md'
