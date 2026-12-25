@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
-from llm_wiki import __version__, child, config, readers, rules, signoff, state, status, tx, yamlio
+from llm_wiki import __version__, child, config, custody, readers, rules, signoff, state, status, tx, yamlio
 from llm_wiki.ask import worker
 from llm_wiki.config import Config
 from llm_wiki.errors import WikiError
@@ -299,8 +299,14 @@ def _raw(wiki: Wiki) -> Iterator[Finding]:
 
 
 def _history(wiki: Wiki) -> Iterator[Finding]:
-    state.read_results(wiki.vault)  # both refuse a damaged file
-    yield from ()
+    steps = state.read_results(wiki.vault)  # refuses a damaged file
+    if tx.unfinished(wiki.vault):
+        return  # half of a step is there
+    found = list(custody.gaps(wiki.vault))
+    # Nobody can put back what is missing, so it is nothing to repair, but a person should know.
+    yield from (Finding(NOTE, gap) for gap in found)
+    if steps and not found:
+        yield Finding(OK, f"the history has no gap ({len(steps)} steps)")
 
 
 def _baseline(wiki: Wiki) -> Iterator[Finding]:

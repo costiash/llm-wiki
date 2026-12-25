@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import signal
 import subprocess
 import sys
 from collections.abc import Callable
@@ -22,6 +23,7 @@ SOURCE = "source-lee2020-sourdough"
 YEAST = "entity-2026-01-02-yeast"
 PROOFING = "concept-2026-01-02-proofing"
 DERIVED = "derived-2026-01-03-why-bread-rises"
+DONE = {"kind": "test", "result": "done"}  # a step for a write that a test makes itself
 SECTIONS = {
     "source": ("Summary", "Content", "Traces"),
     "derived": ("Question", "Factual grounding", "Synthesis", "Caveats"),
@@ -59,6 +61,13 @@ HOOKS: list[tuple[str, dict[str, bool], bool]] = [
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--part", metavar="N/M", help="run only every Mth test, beginning with the Nth")
+
+
+def pytest_configure() -> None:
+    # A shell starts a program in the background with Ctrl-C turned off, and everything below that inherits it. Then no
+    # test could see what Ctrl-C does.
+    if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

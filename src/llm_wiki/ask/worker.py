@@ -12,7 +12,7 @@ import re
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TypeVar
 
@@ -73,6 +73,7 @@ class _Worker:
     wiki: Wiki
     ask: Ask
     until: float  # on the clock of time.monotonic()
+    models: dict[str, str] = field(default_factory=dict)  # who wrote and who checked what is there now
 
     def run(self) -> None:
         try:
@@ -140,11 +141,11 @@ class _Worker:
             if is_answer:
                 hashes = {slug: now[slug].sha256 for slug in cited}
                 receipt = Receipt(self.ask.id, digest(self.ask.question, draft), hashes,
-                                  vars(self.wiki.config.models), attempts, clock.stamp(self.wiki.now()))
+                                  self.models, attempts, clock.stamp(self.wiki.now()))
                 answer = Verified(self.ask.id, self.ask.question, draft, receipt)
                 record.save_answer(vault, answer)
                 with stopping.held():  # an answer in the queue is never reported as none
-                    writer.apply({vault.queued(self.ask.id): Change(None, answer.dump())})
+                    writer.apply({vault.queued(self.ask.id): Change(None, answer.dump())}, None)
                     self._move(protocol.ANSWERED)
         return []
 
@@ -179,9 +180,12 @@ class _Worker:
                                  signs=record.signs(self.wiki.vault, self.ask.id)) if left > 0 else None
             if answer and answer.data is not None:
                 try:
-                    return read(answer.data)
+                    said = read(answer.data)
                 except ValueError as error:
                     answer = replace(answer, problem=str(error), trouble=protocol.BROKEN)
+                else:
+                    self.models["author" if question.agent == AUTHOR else "verifier"] = answer.model or question.model
+                    return said
             if answer is None or time.monotonic() >= self.until:
                 raise _NoAnswerError(protocol.TIMEOUT, "no verified answer after "
                                                        f"{self.wiki.config.limits.ask_minutes} minutes "

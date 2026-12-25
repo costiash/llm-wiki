@@ -19,7 +19,7 @@ from unittest.mock import Mock
 import pytest
 from conftest import DERIVED, PROOFING, SOURCE, YEAST, page, run
 
-from llm_wiki import child, cli, log, sources, state, tx
+from llm_wiki import child, cli, custody, history, log, sources, state, tx
 from llm_wiki.ask import record as asks
 from llm_wiki.batch import record as batches
 from llm_wiki.errors import RefusedError, WikiError
@@ -152,7 +152,8 @@ def test_install_upgrade_and_uninstall_leave_everything_as_it_was(
     assert snapshot(sample) == before
     left = {path.relative_to(wiki.vault.root).as_posix() for path in wiki.vault.root.rglob("*") if path.is_file()}
     assert {path.split("/")[0] for path in left} == {
-        ".gitattributes", ".gitignore", ".obsidian", "CHARTER.md", "guidance", "llm-wiki.yaml", "raw", "wiki"}
+        ".custody", ".gitattributes", ".gitignore", ".obsidian", "CHARTER.md", "guidance",
+        "llm-wiki.yaml", "raw", "wiki"}
 
 
 def test_only_the_listed_entries_are_added(shop: Path) -> None:
@@ -904,11 +905,15 @@ def test_uninstall_keeps_sources_and_pages(shop: Path, tmp_path: Path) -> None:
     (tmp_path / "rye.md").write_text("# Rye\n")
     sources.add(wiki, str(tmp_path / "rye.md"))
     yours = {path: data for path, data in snapshot(shop, without="").items()
-             if path.startswith(("llm-wiki/raw", "llm-wiki/wiki", "llm-wiki/guidance"))}
+             if path.startswith(("llm-wiki/raw", "llm-wiki/wiki", "llm-wiki/guidance", "llm-wiki/.custody"))
+             and path != "llm-wiki/wiki/.state/history.json"}
     assert "llm-wiki/raw/rye.md" in yours
     uninstall.run(uninstall.plan(wiki.vault))
     after = snapshot(shop, without="")
-    assert {path: after.get(path, "gone") for path in yours} == yours
+    history = "llm-wiki/.custody/ops.jsonl"
+    last = (after[history] or b"").removeprefix(yours[history] or b"")
+    assert json.loads(last)["kind"] == "uninstall"
+    assert {path: after.get(path, "gone") for path in yours} == {**yours, history: (yours[history] or b"") + last}
 
 
 # What the project looks like
@@ -1343,6 +1348,8 @@ def test_a_killed_adoption_goes_on(older: Path, shop: Path) -> None:
     assert len(list(wiki.vault.raw.glob("*.md"))) == 5
     adopt.take(wiki, adopt.look(wiki, older))
     assert len(sources.load(wiki.vault)) == 9
+    assert "adopt: taken over" in "\n".join(history.of(wiki, "raw/3.md")), "also a file from the first try"
+    assert list(custody.gaps(wiki.vault)) == []
     assert not (wiki.vault.raw / ".adopting").exists()
     assert problems(wiki) == []
 

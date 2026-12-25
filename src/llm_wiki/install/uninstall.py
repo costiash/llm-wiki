@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from llm_wiki import state, tx
+from llm_wiki import __version__, clock, custody, state, tx
 from llm_wiki.errors import RefusedError
 from llm_wiki.install import project as project_side
 from llm_wiki.install import upgrade
@@ -48,8 +48,8 @@ class Plan:
         if self.was_moved:
             lines.append(f"Nothing of llm-wiki is in {project / '.claude'}. If you moved the wiki, its files and "
                          "entries are still in the old project: move it back and run `llm-wiki uninstall` there.")
-        lines.append(f"Everything else in {self.vault.root} stays: the sources, the pages, your settings and guidance, "
-                     "and .gitignore, which keeps the PDFs out of git.")
+        lines.append(f"Everything else in {self.vault.root} stays: the sources, the pages, their history, your "
+                     "settings and guidance, and .gitignore, which keeps the PDFs out of git.")
         return "\n".join(lines)
 
 
@@ -108,7 +108,9 @@ def run(planned: Plan) -> None:
     vault = planned.vault
     with tx.writing(vault) as writer:
         upgrade.refuse_if_busy(vault)
-        writer.apply(planned.changes)  # refuses if a file is different by now
+        # Refuses if a file is different by now. The time is that of this machine: the settings can be damaged.
+        writer.apply(planned.changes, custody.step("uninstall", f"llm-wiki {__version__}", "done",
+                                                   clock.now(clock.LOCAL)))
     inside = {folder for path in planned.changes if path.is_relative_to(vault.root)
               for folder in path.relative_to(vault.root).parents if str(folder) != "."}
     project_side.drop_folders(vault.root, [str(folder) for folder in inside])

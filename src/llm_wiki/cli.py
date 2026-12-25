@@ -19,6 +19,7 @@ from llm_wiki import (
     audit,
     audit_page,
     filing,
+    history,
     hook,
     ingest,
     ops,
@@ -128,6 +129,13 @@ def _add_one(wiki: state.Wiki, item: str, *, different: bool) -> int:
     for warning in added.warnings:
         print(f"  warning: {warning}")
     return 0
+
+
+def _history(options: argparse.Namespace) -> None:
+    wiki = state.open_wiki(Path.cwd())
+    if options.last < 1:
+        raise WikiError("--last takes a number from 1 on")
+    print("\n".join(history.of(wiki, options.name) if options.name else history.latest(wiki, options.last)))
 
 
 def _status(options: argparse.Namespace) -> None:
@@ -620,6 +628,11 @@ def _operations(op: argparse.ArgumentParser) -> None:
 def _parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="llm-wiki", description="A research wiki that Claude writes and maintains.")
     parser.add_argument("--version", action="version", version=f"llm-wiki {__version__}")
+    _commands(parser)
+    return parser
+
+
+def _commands(parser: argparse.ArgumentParser) -> None:
     commands = parser.add_subparsers(dest="command", required=True, metavar="<command>")
 
     def command(name: str, run: Callable[[argparse.Namespace], int | None], text: str) -> argparse.ArgumentParser:
@@ -649,6 +662,9 @@ def _parser() -> argparse.ArgumentParser:
                       help="it looks like a source that is there already, but a person checked that it is another one")
     now = command("status", _status, "say what is in the wiki and what is open")
     now.add_argument("--session", action="store_true", help="for the start of a Claude session: never fails")
+    then = command("history", _history, "say how a page came to be, and what was done in the wiki")
+    then.add_argument("name", nargs="?", metavar="<page, source or id>", help="without it: the last steps")
+    then.add_argument("--last", type=int, default=20, metavar="<n>", help="how many steps to show (20)")
     check = command("doctor", _doctor, "check everything the wiki depends on")
     check.add_argument("--no-claude", action="store_true", help="do not start a Claude session (it uses your plan)")
     command("recover", _recover, "undo a write that a crash left unfinished")
@@ -675,7 +691,6 @@ def _parser() -> argparse.ArgumentParser:
         help="a reader who does not know the focus question cannot guess it from the pages about the sources")
     command("guard", _guard, "answer the hook of Claude Code; nothing for people").add_argument(
         "--project", action="store_true", help="for a session of the project around the wiki")
-    return parser
 
 
 def main(arguments: Sequence[str] | None = None, *, is_program: bool = False) -> int:

@@ -12,7 +12,7 @@ import unicodedata
 
 from llm_wiki import log, state, tx
 from llm_wiki.errors import RefusedError
-from llm_wiki.ops import FailedRepairError
+from llm_wiki.ops import FailedRepairError, noting
 from llm_wiki.pages import code_lines
 from llm_wiki.rules import GUIDANCE_DRAFTS, GUIDANCE_FILES, LINT
 from llm_wiki.state import Wiki
@@ -65,7 +65,8 @@ def add(wiki: Wiki, op_id: str, name: str) -> int:
         entry = log.Entry(LINT, f"guidance/{name}", [f"Added: {line.strip()}" for line in added if line.strip()])
         old_log, text = state.read_log(vault)
         writer.apply({path: Change(live, new), vault.guidance_ledger: Change(old_record, state.dump_json(record)),
-                      vault.log: Change(old_log, log.append(text, entry, wiki.now()).encode())})
+                      vault.log: Change(old_log, log.append(text, entry, wiki.now()).encode())},
+                     noting(wiki, operation, "guidance", {"file": name}))
         draft.unlink()
         return len(added)
 

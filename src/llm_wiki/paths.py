@@ -93,7 +93,12 @@ class Vault:
 
     @property
     def ops_ledger(self) -> Path:
-        return self.state / "ops.jsonl"
+        """The history. It holds what was found in drafts, so it is not in wiki/, which a project's session may read."""
+        return self.root / ".custody" / "ops.jsonl"
+
+    @property
+    def history_end(self) -> Path:
+        return self.state / "history.json"
 
     @property
     def op_lock(self) -> Path:

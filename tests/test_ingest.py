@@ -162,7 +162,7 @@ def test_an_ingest_from_begin_to_commit(wiki: Wiki, begun: Operation, judges: Ca
     assert entry.lines == (f"Created: [[concept-{today}-proofing]], [[{NEW}]]", f"Traced: [[{YEAST}]]",
                            "Coverage: PASS", "Neutrality: MINOR")
     assert [source.page for source in sources.load(wiki.vault)] == [NEW]
-    result = json.loads(wiki.vault.ops_ledger.read_text())
+    result = json.loads(wiki.vault.ops_ledger.read_text().splitlines()[-1])
     assert result["traced"] == [YEAST]
     assert result["verdicts"] == {"coverage-verifier": "PASS", "neutrality-auditor": "MINOR"}
     assert "0 without a page" in status.text(wiki)
@@ -703,7 +703,7 @@ def test_no_verdict_is_no_round_and_no_pass(
     assert caught.value.exit_code == 2
     operation = state.load_operation(wiki.vault, begun.id)
     assert (operation.failed_rounds, ops.VERIFY in operation.passed) == (0, False)
-    assert json.loads(wiki.vault.ops_ledger.read_text())["result"] == "no verdict"
+    assert json.loads(wiki.vault.ops_ledger.read_text().splitlines()[-1])["result"] == "no verdict"
     with pytest.raises(RefusedError, match="run `op verify` first"):
         ops.commit(wiki, begun.id)
     # The one that did answer is not asked again.
@@ -719,7 +719,7 @@ def test_a_verdict_that_blocks_counts_also_when_the_other_verifier_failed(
     ops.check(wiki, begun.id)
     with pytest.raises(RefusedError, match=r"(?s)neutrality-auditor: DRIFT.*no verdict: coverage-verifier: .*left: 2"):
         verify.run(wiki, begun.id)
-    assert json.loads(wiki.vault.ops_ledger.read_text())["result"] == "no verdict"
+    assert json.loads(wiki.vault.ops_ledger.read_text().splitlines()[-1])["result"] == "no verdict"
 
 
 def test_a_verdict_counts_for_these_bytes_only(wiki: Wiki, begun: Operation, judges: Callable[..., None]) -> None:
@@ -751,7 +751,7 @@ def test_the_verifiers_hear_about_changed_pages(wiki: Wiki, begun: Operation, ju
         page(YEAST, body="New.", sources=f'["[[{SOURCE}]]", "[[{NEW}]]"]'))
     assert commit(wiki, begun) == ops.Commit([NEW], [YEAST], [])
     assert f"Changed pages: {YEAST}\n" in call(wiki, "coverage-verifier")["stdin"]
-    result = json.loads(wiki.vault.ops_ledger.read_text())
+    result = json.loads(wiki.vault.ops_ledger.read_text().splitlines()[-1])
     assert (result["updated"], result["source"]) == ([YEAST], begun.source)
 
 

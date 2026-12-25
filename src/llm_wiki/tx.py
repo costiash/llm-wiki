@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
-from llm_wiki import state
+from llm_wiki import custody, state
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.paths import Vault
 
@@ -69,8 +69,12 @@ class Writer:
 
     vault: Vault
 
-    def apply(self, changes: Mapping[Path, Change]) -> None:
-        """Make all the changes or none, in the order given."""
+    def apply(self, changes: Mapping[Path, Change], step: custody.Step | None) -> None:
+        """Make all the changes or none, in the order given, and write down the step that they are.
+
+        None is for an answer that begins to wait in the queue: that is no part of the wiki yet.
+        """
+        changes = self._with_step(changes, step)
         for path, change in changes.items():
             if link := path if path.is_symlink() else link_on_the_way(self.vault, path):
                 raise RefusedError(f"{link} is a link to another file or folder; nothing was changed")
@@ -103,6 +107,26 @@ class Writer:
             raise
         # The write is final from here on, so nothing below may fail it.
         _clear(folder)
+
+    def _with_step(self, changes: Mapping[Path, Change], step: custody.Step | None) -> Mapping[Path, Change]:
+        vault = self.vault
+        if step is None:
+            if any(path.parent != vault.queue for path in changes):
+                raise ValueError("a write that changes the wiki has to say what it does")
+            return changes
+        # The lock, the queue and .work/ are about work that goes on. Git does not keep them either.
+        lasting = {path: change for path, change in changes.items() if change.before != change.after and not (
+            path == vault.op_lock or path.parent == vault.queue or path.is_relative_to(vault.ops))}
+        history = custody.with_step(vault, step, {name(vault, path): _hashes(change)
+                                                  for path, change in lasting.items()})
+        # Whoever sees that the lock is gone can read what came of the operation.
+        lock = {path: change for path, change in changes.items() if path == vault.op_lock}
+        return {**{path: change for path, change in changes.items() if path not in lock},
+                **{path: Change(before, after) for path, (before, after) in history.items()}, **lock}
+
+
+def _hashes(change: Change) -> tuple[str | None, str | None]:
+    return _hash(change.before), _hash(change.after)
 
 
 def _move(path: Path, to: Path, half: Path) -> None:

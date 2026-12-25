@@ -39,6 +39,7 @@ def plant(wiki: Wiki, texts: Mapping[str, str | None], *, by_hand: bool = False)
 
 def add_result(wiki: Wiki, **result: object) -> None:
     ledger = state.read_bytes(wiki.vault.ops_ledger)
+    wiki.vault.ops_ledger.parent.mkdir(exist_ok=True)
     wiki.vault.ops_ledger.write_bytes(state.with_result(ledger, result))
 
 
@@ -433,6 +434,9 @@ def test_a_repair_that_fails_twice_is_left_to_a_person(clean: Wiki, monkeypatch:
         passes.finish(clean, op_id)
     ops.drop(clean, op_id, YEAST)
     assert "Left to a person: 1 skewed-evidence" in passes.finish(clean, op_id)
+    told = [done for done in state.read_results(clean.vault) if done["result"] == "sent back"]
+    assert len(told) >= 1, "the history keeps what was found"
+    assert all(done["reason"] for done in told)
 
 
 # What is only shown.

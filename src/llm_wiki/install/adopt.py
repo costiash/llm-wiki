@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from llm_wiki import clock, index, log, pages, readers, sources, state, status, tx, validate
+from llm_wiki import clock, custody, index, log, pages, readers, sources, state, status, tx, validate
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.pages import Page
 from llm_wiki.paths import Vault
@@ -261,7 +261,9 @@ def take(wiki: Wiki, found: Found) -> None:
             for row in found.rows:
                 if row.path in found.files:
                     _copy(found.files[row.path], vault.root / row.path, row.sha256, half, copied)
-            writer.apply(_changes(wiki, found))
+            writer.apply(_changes(wiki, found), custody.step(
+                "adopt", f"{len(found.pages)} pages, {len(found.rows)} sources", "taken over", wiki.now(),
+                files={row.path: (None, row.sha256) for row in found.rows if row.path in found.files}))
         except BaseException:
             if not sources.load(vault):  # else it was all written, and a stop came right behind that
                 for path in [half, *copied]:

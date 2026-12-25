@@ -12,6 +12,7 @@ The purpose and scope of this wiki, and its focus question if it has one:
 |---|---|
 | `raw/` | Only `llm-wiki add`, or `llm-wiki adopt` in a new wiki. A source never changes after that |
 | `wiki/`: pages, `index.md`, `log.md`, `.state/` | Only the `llm-wiki` tool. It makes the index and the log itself |
+| `.custody/`: what was done, step by step | Only the `llm-wiki` tool |
 | `CHARTER.md`, `guidance/`, `llm-wiki.yaml` | The people of this wiki. Ask before you change one. Only a lint pass adds a few lines to `guidance/`, through the tool |
 | `.work/` | Drafts go into `.work/ops/<operation>/staging/`, files of an audit into `.work/audits/<audit>/`. The rest is the tool's |
 | `CLAUDE.md`, `.claude/`, `.llm-wiki/`, `.gitignore`, `.gitattributes` | Only the tool, when it is installed or upgraded |
@@ -26,6 +27,7 @@ The tool is `.llm-wiki/bin/llm-wiki`:
 - `ask …`: how a session of the project asks a question and gets a checked answer. In here, `/wiki-query` is for that
 - `queue …`: the checked answers from the project that wait to be filed. `/wiki-file-reviewed` goes through them; `queue drop <id> --reason <text>` takes one out
 - `baseline declare`, `checkpoint`, `op abandon`: a person decides about these. Offer them, and never answer for the person
+- `history <page>`: how a page came to be, for a person who asks. What it shows was found in drafts, and is no source
 - `doctor`: check that everything the wiki needs works
 - `recover`: undo a write that a crash cut off
 

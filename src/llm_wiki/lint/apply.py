@@ -9,7 +9,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
-from llm_wiki import clock, log, ops, pages, rules, schema, state, tx, validate, verify
+from llm_wiki import clock, log, ops, pages, rules, schema, state, tx, validate, verdict, verify
 from llm_wiki.errors import RefusedError
 from llm_wiki.lint import detect, findings, links, passes
 from llm_wiki.lint.findings import AGENT, ASKED, AUTOMATIC, DONE, LEFT, OPEN, PERSON, REJECTED, Finding, Pass
@@ -33,6 +33,8 @@ class Repair:
     # Pages written by an agent and read by a verifier, or taken as they are by a person.
     vouched: frozenset[str] = frozenset()
     verdicts: list[str] = field(default_factory=list)
+    # The same for the history, with all that was found.
+    checked: Mapping[str, object] = field(default_factory=dict)
     # It is made of the drafts in staging.
     drafted: bool = False
 
@@ -200,7 +202,9 @@ def _have_judged(wiki: Wiki, op_id: str, finding: Finding, choice: Choice) -> No
             again.failed_on = state.digest(files)
             left = again.about.group == AGENT and again.failed >= MAX_FAILED
             again.state = LEFT if left else again.state
-            findings.save(wiki.vault, op_id, now.this)
+            now.writer.apply(findings.saving(wiki.vault, op_id, now.this), ops.noting(
+                wiki, now.operation, "sent back", {"item": finding.kind, "pages": finding.pages,
+                                                   "reason": str(error).encode("utf-8", "replace").decode()}))
         raise RefusedError(f"{error}" + (
             f"\nThat was the second time, so item {finding.number} is left to a person. Take the drafts out with "
             "`op drop`, and say in your report what is still wrong" if left else "")) from error
@@ -214,18 +218,20 @@ def _with_drafts(work: _Work, operation: Operation) -> Repair:
         raise RefusedError("staging changed after the verifier read it; run this again")
     judges = rules.of(operation).judges(files)
     said = {agent: operation.verdicts.get(f"{agent} {digest}") for agent in judges}
-    if any(verdict in {None, rules.VERIFIERS[agent].bad} for agent, verdict in said.items()):
+    if any(each in {None, rules.VERIFIERS[agent].bad} for agent, each in said.items()):
         raise RefusedError("the verifier has not passed exactly these drafts; run this again")
     if said.get("citation-verifier") == rules.PARTIAL and not work.choice.accept_partial:
         raise RefusedError("the citation check found small gaps. A person decides whether the page goes live with "
                            "them: show them the findings, and if they agree, use --accept-partial")
     staged = _fitting(work, operation, files)
     texts = {slug: page.text for slug, page in staged.items()}
-    verdicts = [f"{agent.split('-')[0].capitalize()}: {verdict}" for agent, verdict in said.items()]
+    verdicts = [f"{agent.split('-')[0].capitalize()}: {each}" for agent, each in said.items()]
+    checked = verdict.for_history(work.wiki.vault, operation, digest, said)
+    checked |= {"accepted": True} if said.get("citation-verifier") == rules.PARTIAL else {}
     if finding.kind != "duplicate":
-        return Repair(texts, [], frozenset(texts), verdicts, drafted=True)
+        return Repair(texts, [], frozenset(texts), verdicts, checked, drafted=True)
     repair = _deleting(work, finding.pages[1:], finding.pages[0], drafts=staged)
-    return Repair(repair.pages, repair.deleted, frozenset(texts), verdicts, drafted=True)
+    return Repair(repair.pages, repair.deleted, frozenset(texts), verdicts, checked, drafted=True)
 
 
 def _fitting(work: _Work, operation: Operation, files: Mapping[str, bytes]) -> dict[str, Page]:
@@ -518,9 +524,9 @@ def _write(now: _Open, work: _Work, repair: Repair, who: str) -> str:
                and ledger.get(slug) != found}
     _keep_seen(now.this, repair, hashes, texts)
     changes |= ops.bookkeeping(wiki, after, log.Entry(LINT, finding.kind, lines), by_hand)
-    changes |= ops.noting(wiki, operation, "repaired", {"item": finding.kind, **record})
     changes |= findings.saving(vault, operation.id, now.this)
-    now.writer.apply(changes)
+    now.writer.apply(changes, ops.noting(wiki, operation, "repaired", {
+        "item": finding.kind, **record, **repair.checked, **({"decided": who} if who else {})}))
     if repair.drafted:
         _used(work, operation)
     parts = [f"{name}: {', '.join(slugs)}" for name, slugs in record.items()]
@@ -626,8 +632,8 @@ def _decide(now: _Open, finding: Finding, result: str, details: Mapping[str, obj
     """Record a decision that changes no page."""
     detect.again(now.wiki, now.this)
     record = {"item": finding.kind, "pages": finding.pages, "names": finding.names, **(details or {})}
-    now.writer.apply({**ops.noting(now.wiki, now.operation, result, record),
-                      **findings.saving(now.wiki.vault, now.operation.id, now.this)})
+    now.writer.apply(findings.saving(now.wiki.vault, now.operation.id, now.this),
+                     ops.noting(now.wiki, now.operation, result, record))
 
 
 def fine(wiki: Wiki, op_id: str, numbers: Sequence[int], why: str) -> list[str]:
@@ -672,8 +678,8 @@ def refresh(wiki: Wiki, op_id: str, numbers: Sequence[int]) -> list[str]:
             old, text = state.read_log(vault)
             record = {"item": finding.kind, "pages": finding.pages}
             now.writer.apply({vault.log: Change(old, log.append(text, entry, wiki.now()).encode()),
-                              **ops.noting(wiki, now.operation, ASKED, record),
-                              **findings.saving(vault, op_id, now.this)})
+                              **findings.saving(vault, op_id, now.this)},
+                             ops.noting(wiki, now.operation, ASKED, record))
         return f"{number}: logged; a person asks the question again with `/wiki-query`"
 
     with _open(wiki, op_id) as now:

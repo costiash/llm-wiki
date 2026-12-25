@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from llm_wiki import child, clock, ingest, log, ops, pages, protocol, signoff, state, stopping, tx, validate
+from llm_wiki import child, clock, custody, ingest, log, ops, pages, protocol, signoff, state, stopping, tx, validate
 from llm_wiki.batch import record
 from llm_wiki.batch.record import Batch, Choice, Item, driving, has_page, load, plan, save
 from llm_wiki.errors import RefusedError, WikiError
@@ -239,7 +239,7 @@ class _Driver:
         """Say so if a person works in the wiki, or did since a line of ops.jsonl: then a session could not begin."""
         if current := state.holder(self.vault):
             return _Outcome(protocol.GIVEN_BACK, f"the wiki is busy: {current}", protocol.STOPPED)
-        if any(result.get("kind") != "batch" for result in state.read_results(self.vault)[lines:]):
+        if any(result.get("kind") in ops.KINDS for result in state.read_results(self.vault)[lines:]):
             return _Outcome(protocol.RETRYING, "a person was working in the wiki", protocol.STOPPED)
         return None
 
@@ -339,8 +339,7 @@ def _note(wiki: Wiki, batch: Batch, item: Item, why: str) -> None:
     line = {"id": batch.id, "kind": "batch", "subject": item.path, "source": item.id, "started": batch.started,
             "ended": now, "result": protocol.FAILED, "reason": one_line(why)[:500]}
     with tx.writing(wiki.vault) as writer:
-        ledger = state.read_bytes(wiki.vault.ops_ledger)
-        writer.apply({wiki.vault.ops_ledger: Change(ledger, state.with_result(ledger, line))})
+        writer.apply({}, line)
 
 
 # The end, of this batch or of one whose driver died.
@@ -383,16 +382,16 @@ def _finish(wiki: Wiki, batch: Batch, how: str, why: str) -> str:
         *([("More than half of the sources were about the focus question, and a person agreed: "
             f"{len(batch.near_focus)} of {len(batch.items)}")] if batch.over_balance else []),
     ]
+    lines = [custody.without_places(vault, line) for line in lines]  # git keeps the log
     line = {"id": batch.id, "kind": "batch", "subject": f"{len(batch.items)} sources", "started": batch.started,
             "ended": clock.stamp(wiki.now()), "result": how, "reason": batch.why, "ingested": created,
             "failed": [item.id for item in batch.of(protocol.FAILED)]}
     with tx.writing(vault) as writer:
-        (old, text), ledger = state.read_log(vault), state.read_bytes(vault.ops_ledger)
+        old, text = state.read_log(vault)
         entry = log.Entry("batch", f"{len(batch.of(protocol.WRITTEN))} of {len(batch.items)} sources", lines)
         if not any(result.get("id") == batch.id and result.get("result") in BATCH.states
                    for result in state.read_results(vault)):  # or a crash came between this and the next step
-            writer.apply({vault.log: Change(old, log.append(text, entry, wiki.now()).encode()),
-                          vault.ops_ledger: Change(ledger, state.with_result(ledger, line))})
+            writer.apply({vault.log: Change(old, log.append(text, entry, wiki.now()).encode())}, line)
     save(vault, batch)
     if signoff.checkpoint_due(wiki):
         lines.append("A checkpoint is due: a person looks whether the pages give away the focus question. "

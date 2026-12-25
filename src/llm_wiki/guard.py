@@ -47,6 +47,7 @@ _CLOSED = {
             "`op commit` puts them live and makes the index and the log",
     ".work": "only the llm-wiki tool writes in .work/, except for drafts in .work/ops/<operation>/staging/ "
              "and the files of an audit in .work/audits/<audit>/",
+    ".custody": ".custody/ holds the history of the wiki, which only the llm-wiki tool writes",
     ".claude": f".claude/ {_TOOL}",
     ".llm-wiki": f".llm-wiki/ {_TOOL}",
     "claude.md": f"CLAUDE.md {_TOOL}",
@@ -55,11 +56,11 @@ _CLOSED = {
 }
 _YOURS = {"charter.md", "guidance", "llm-wiki.yaml"}
 _AUDIT = re.compile(r"\.work/audits(?:/.*)?", re.DOTALL)
-# What nobody has checked yet: the sources, and the drafts with the texts beside them.
-_UNCHECKED = re.compile(r"(?:raw|\.work/(?:ops|asks))(?:/.*)?", re.DOTALL | re.IGNORECASE)
+# What nobody has checked: the sources, the drafts with the texts beside them, and what was found in drafts.
+_UNCHECKED = re.compile(r"(?:raw|\.custody|\.work/(?:ops|asks))(?:/.*)?", re.DOTALL | re.IGNORECASE)
 _OPEN = re.compile(r"\.work/(?:ops/([^/]+)/staging|audits/[^/]+)(?:/.*)?", re.DOTALL)
 _STAGING = re.compile(r"\.work/.+", re.DOTALL)
-_FOLDERS = r"(?:raw|wiki|\.work|\.claude|\.llm-wiki|guidance)"
+_FOLDERS = r"(?:raw|wiki|\.work|\.custody|\.claude|\.llm-wiki|guidance)"
 _FILES = r"\b(?:CLAUDE\.md|CHARTER\.md|llm-wiki\.yaml)|\.git(?:ignore|attributes)\b"
 # In code: the name with something behind it that ends or continues a path.
 _MENTION = re.compile(rf"""(?<![\w.-]){_FOLDERS}(?=["'`/>*]|\s*(?:&&|;|\|)|\s*$)|{_FILES}""", re.IGNORECASE)
@@ -203,14 +204,18 @@ _ASK_COMMANDS = ("baseline", "checkpoint", "adopt", "uninstall")
 # What a session of the project may start, and what it can do with raw/.
 _FROM_OUTSIDE = ("init", "upgrade", "uninstall", "doctor", "status", "add", "ask", "queue", "audit")
 _READ_TOOLS = ("Read", "Glob", "Grep")
-_RAW_IS_CLOSED = ("raw/ holds the sources as they came in, and .work/ holds drafts; nobody has checked them. "
+_RAW_IS_CLOSED = ("raw/ holds the sources as they came in, .work/ holds drafts, and .custody/ what was "
+                  "found in them; nobody has checked that. "
                   "From here only the pages in wiki/ count: start with its index.md, or a person asks with "
                   "/wiki-consult")
-_RAW_IN_SCRIPT = ("this script can show what is in raw/ or .work/ of the wiki, which nobody has checked. From here "
-                  "only the pages in wiki/ count")
+_RAW_IN_SCRIPT = ("this script can show what is in raw/, .work/ or .custody/ of the wiki, which nobody has checked. "
+                  "From here only the pages in wiki/ count")
 _NOBODY_KNOWS = "nobody knows whether"
 # A file of each kind that is closed for reading, for patterns to be tried on.
-_CLOSED_FILES = ("raw/x.md", "raw/x", ".work/ops/x/x.txt", ".work/asks/x/ask.json")
+_CLOSED_NAMES = r"raw|\.work|\.custody"
+_IN_GIT = ("raw/", ".custody/")
+_CLOSED_FILES = ("raw/x.md", "raw/x", ".work/ops/x/x.txt", ".work/ops/x/x.md", ".work/asks/x/ask.json",
+                 ".custody/ops.jsonl")
 _NAMES_ONLY = _words("""
     ls stat du test [ [[ find tree basename dirname realpath readlink md5sum sha1sum sha256sum sha512sum file wc echo
     printf true false mkdir touch rm mv chmod
@@ -516,6 +521,8 @@ class _Judge:
         self.listed = False  # whether it lists the files in raw/, so that a later part could open them
         self.found_all = False  # whether it lists the files of the whole project, for a later part to change
         self.root = Path(os.path.realpath(vault.root))
+        # Where the sources really are, if raw/ is a link to another disk.
+        self.sources = os.path.realpath(vault.raw) if vault.raw.is_symlink() else None
         self.launcher = Path(os.path.realpath(vault.launcher))
         self.given = {
             "IFS": _SPLITS, "PWD": frozenset({cwd}),
@@ -588,7 +595,11 @@ class _Judge:
 
     def _inside(self, path: str) -> str | None:
         """Return a path relative to the wiki, "" for the wiki itself, or None if it is somewhere else."""
+        if (text := os.path.normpath(path)).startswith(f"{self.root}/raw/"):
+            return text[len(str(self.root)) + 1:]  # also behind a link, which can lead to another disk
         text = self._real(path)
+        if self.sources and f"{text}/".startswith(f"{self.sources}/"):
+            return f"raw{text[len(self.sources):]}"
         above, root = text.rpartition("/")[0], str(self.root)
         if above in self._outside and text != root:  # a file beside others that are not in the wiki
             with contextlib.suppress(OSError, ValueError):
@@ -667,17 +678,38 @@ class _Judge:
         words = [str(given[name]) for name in ("file_path", "path") if isinstance(given.get(name), str)]
         # Of a pattern, only the part that names folders can be followed. The one of Grep is for the text of files.
         pattern = str(given.get("pattern" if tool == "Glob" else "glob") or "")
-        front = os.path.join(folder, re.split(r"[*?\[{]", pattern)[0].rpartition("/")[0])  # noqa: PTH118
+        # A pattern with ! leaves something out, and so it is about the whole folder.
+        front = os.path.join(folder, re.split(r"[!*?\[{]", pattern)[0].rpartition("/")[0])  # noqa: PTH118
         words += [os.path.join(folder, re.split(r"[*?\[{]", pattern)[0])] if "/" in pattern else []  # noqa: PTH118
         closed = any(map(self._is_raw, self._places_of(words)))
         if tool == "Grep" and given.get("output_mode") == "content" and not closed:
-            closed = any(self._inside(path) in {"", ".work"} for path in self._places_of([front])) and not (
-                pattern.startswith("!") and any(
-                    reading.leaves_out(form, "raw/x") for form in reading.spread([pattern[1:]])))
+            only = reading.Search.read("rg", ["--hidden", f"--glob={shell.quoted(pattern)}"] if pattern.startswith(
+                "!") else ["--hidden"])
+            for path in self._places_of([front]):
+                inside, finds = self._inside(path), self._finder(only, path)
+                closed = closed or inside == ".work" or (inside == "" and any(finds(f"{each}x") for each in _IN_GIT))
+            if re.search(_CLOSED_NAMES, pattern) and not pattern.startswith("!"):  # such as **/raw/*.md
+                closed = closed or self._search_shows_raw(reading.Search.read("rg", [
+                    "--hidden", f"--glob={shell.quoted(pattern)}", "x", shell.quoted(folder)]))
         return Decision(DENY, _RAW_IS_CLOSED) if closed else None
 
     def _places_of(self, words: Iterable[str]) -> list[str]:
         return [os.path.join(cwd, os.path.expanduser(word)) for word in words for cwd in self.now]  # noqa: PTH111, PTH118
+
+    def _finder(self, search: reading.Search, path: str) -> Callable[[str], bool]:
+        """Return a test for the files below a path: whether the search looks into them."""
+        starts = [os.path.relpath(path, folder) for folder in self.now]  # as it was written, because rg goes by that
+        return lambda file: any(search.finds(file, start) for start in starts)
+
+    def _git_leaves_out(self, out: Sequence[reading.LeftOut], folders: Iterable[str], file: str) -> bool:
+        """Return whether git leaves out a file of the wiki, wherever it may run."""
+        def is_out(folder: str) -> bool:
+            top = self._real(self._git_top(folder))
+            path, here = (os.path.relpath(each, top) for each in (f"{self.root}/{file}", self._real(folder)))
+            return any(each.has(path, "" if here == "." else here) for each in out)
+
+        folders = [*folders]
+        return bool(folders) and all(UNKNOWN not in folder and is_out(folder) for folder in folders)
 
     def _is_raw(self, path: str) -> bool:
         return bool(_UNCHECKED.fullmatch(self._inside(path) or ""))
@@ -711,7 +743,7 @@ class _Judge:
 
     def _is_wide(self, word: str) -> bool:
         """Return whether a pattern such as **/*.md is about the whole project. Reading that is like `grep -r x .`."""
-        if not glob.has_magic(word) or re.search(r"raw|\.work", shell.plain(word), re.IGNORECASE):
+        if not glob.has_magic(word) or re.search(_CLOSED_NAMES, shell.plain(word), re.IGNORECASE):
             return False
         front = re.split(r"[*?\[]", word, maxsplit=1)[0].rpartition("/")[0] or ("/" if word.startswith("/") else ".")
         return all(self._inside(path) is None for path in self._paths(front))
@@ -732,18 +764,18 @@ class _Judge:
         paths = [path for word in search.files if not self._is_wide(word) for path in self._paths(word)]
         shows = any(map(self._is_raw, paths)) or any(self._may_be_raw(word) for word in search.files if UNKNOWN in word)
         if search.deep and not shows:
-            aims = any(self.root.name in form or re.search(r"raw|\.work", form) for form in search.wanted)
+            aims = any(self.root.name in form or re.search(_CLOSED_NAMES, form) for form in search.wanted)
             for path in paths or [folder for folder in self.now if UNKNOWN not in folder]:
-                inside = self._inside(path)
+                inside, finds = self._inside(path), self._finder(search, path)
                 if inside in {"", ".work"}:
                     front = f"{inside}/" if inside else ""
-                    shows = shows or any(search.finds(file[len(front):]) for file in _CLOSED_FILES if file.startswith(
-                        front) and (inside or file.startswith("raw/") or not search.left_out))
+                    shows = shows or any(
+                        finds(file[len(front):]) for file in _CLOSED_FILES if file.startswith(front))
                 elif self._is_around(path):
                     # A search through the whole project is let through, but not one for just these files.
                     way = os.path.relpath(self.root, self._real(path))
-                    shows = shows or (aims and any(search.finds(f"{way}/{file}") for file in _CLOSED_FILES))
-                    if search.names and self._comes_to(path, search.finds):
+                    shows = shows or (aims and any(finds(f"{way}/{file}") for file in _CLOSED_FILES))
+                    if search.names and self._comes_to(path, finds):
                         self._lists_all()
         if search.names:
             self.listed = self.listed or shows
@@ -784,8 +816,9 @@ class _Judge:
             found, words = _read_fd(args)
             forms = [f"*.{shell.plain(value)}" for option, value in found if option in {"e", "extension"}]
             out = [shell.plain(value) for option, value in found if option in {"E", "exclude"}]
-            search = reading.Search([], deep=True, names=True, wanted=reading.spread(forms),
-                                    left_out=reading.spread(out), lines=None, inverts=False)
+            search = reading.Search([], deep=True, names=True, rules=[
+                reading.Rule(form, takes=False) for form in reading.spread(out)], kinds=reading.spread(forms),
+                                    lines=None, inverts=False, anchors=True)
             for path in (path for word in _fd_places(found, words) for path in self._paths(word)):
                 self.listed = self.listed or self._is_raw(path) or self._inside(path) == ""
                 if self._is_around(path) and self._comes_to(path, search.finds):
@@ -798,7 +831,7 @@ class _Judge:
         # What only prints says so for everything that passes the tests.
         found_by = reading.not_pruned(tests, programs.found_by(
             tests if does else ["(", *tests, ")", "-delete"] if tests else ["-delete"]))
-        asks_for_raw = any("raw" in text.casefold() or ".work" in text for text in tests)
+        asks_for_raw = any(re.search(_CLOSED_NAMES, text, re.IGNORECASE) for text in tests)
         for place in [arg for arg in args[:first] if not arg.startswith("-")] or ["."]:
             shown = shell.plain(place).rstrip("/") or "/"
 
@@ -833,8 +866,8 @@ class _Judge:
             about = [folder if git.what in {"grep", "ls-files", "ls-tree"} else self._git_top(folder)
                      for folder in folders if UNKNOWN not in folder]
         out = reading.left_out(args)
-        deep = any(self._inside(path) == "" for path in about) and not any(
-            reading.leaves_out(form, file) for form in out for file in ("raw/x", f"{self.root.name}/raw/x"))
+        deep = any(self._inside(path) == "" for path in about) and not all(
+            self._git_leaves_out(out, folders, f"{closed}x") for closed in _IN_GIT)
         if git.shows:
             return named or (deep and (given or git.what == "grep"))
         if git.lists:
@@ -843,7 +876,7 @@ class _Judge:
             wide = any(map(self._is_around, about)) or any("*" in form for form in forms)
             if wide and self._comes_to(
                     str(self.root.parent), lambda file: reading.passes(file, [form for form in forms if "*" in form])
-                    and not any(reading.leaves_out(form, file) for form in out)):
+                    and not self._git_leaves_out(out, folders, file.partition("/")[2])):
                 self._lists_all()
         return False
 
@@ -855,7 +888,7 @@ class _Judge:
     def _matches_raw(self, form: str, folder: str) -> bool:
         """Return whether a pattern that git reads itself is about raw/. There a * stands for a / as well."""
         front = re.split(r"[*?\[]", form)[0].rpartition("/")[0]
-        if self._inside(f"{folder}/{front}") is None and not re.search(r"raw|\.work", form):
+        if self._inside(f"{folder}/{front}") is None and not re.search(_CLOSED_NAMES, form):
             return False
         whole = os.path.normpath(f"{glob.escape(self._real(folder))}/{form}")
         matches = re.compile(fnmatch.translate(whole)).match
@@ -867,7 +900,9 @@ class _Judge:
                         self.root.parent))
 
     def _git_folders(self, git: reading.Git) -> frozenset[str]:
-        return self.now if git.folder is None else frozenset(shell.plain(path) for path in self._absolute(git.folder))
+        if git.folder is None or not shell.plain(git.folder):  # for git, no name means: stay here
+            return self.now
+        return frozenset(shell.plain(path) for path in self._absolute(git.folder))
 
     def _git_paths(self, git: reading.Git, folders: frozenset[str]) -> Iterator[str]:
         """Yield the paths that a command of git names. commit:path counts from the top of the repository."""
@@ -889,16 +924,16 @@ class _Judge:
             return False
         name = re.escape(self.root.name)
         if any(map(self._is_raw, paths)) or re.search(
-                rf"""["'`/]{name}/?["'`]\s*[,/)\s+]+(?:\w+\()?["'`]/?raw\b""", text):
+                rf"""["'`/]{name}/?["'`]\s*[,/)\s+]+(?:\w+\()?["'`]/?(?:raw|\.custody)\b""", text):
             return True
         if language != "python" and re.search(
-                rf"(?<![\w.-])(?:{name}|{re.escape(str(self.root))})/raw(?![\w-])", text):
+                rf"(?<![\w.-])(?:{name}|{re.escape(str(self.root))})/(?:raw|\.custody)(?![\w-])", text):
             return True
         if not reading.READS.search(text):
             return False
         starts = any(self._inside(path) == "" for path in paths)
         if starts and language == "python" and any(
-                re.match(r"/?(?:raw|\.work)(?:/|$)", piece) for piece in reading.pieces(text)):
+                re.match(rf"/?(?:{_CLOSED_NAMES})(?:/|$)", piece) for piece in reading.pieces(text)):
             return True  # W = Path("llm-wiki"), and then W / "raw"
         forms = [word for word in words if glob.has_magic(word) and len(word) < _MAX_NAME and not re.search(
             r"[\0\n]", word)]
@@ -2762,7 +2797,8 @@ class _Judge:
             return Decision(DENY, f"`llm-wiki {names[0]}` works on the wiki, and that needs a session of its own. A "
                                   f"person starts Claude in {self.root}. Do not look for a way around this")
         # These steps leave nothing to a person.
-        harmless = names[:1] in (["status"], ["doctor"]) or (names[:1] == ["op"] and names[1:2] and names[1] in {
+        harmless = names[:1] in (["status"], ["history"], ["doctor"]) or (
+            names[:1] == ["op"] and names[1:2] and names[1] in {
             "validate", "verify", "stage", "figure", "drop", "begin", "decline"}) or (
             names[:1] == ["lint"] and names[1:2] and names[1] in {"begin", "detect", "finish"}) or (
             names[:2] == ["batch", "status"]) or names[:1] == ["ask"]
@@ -3581,6 +3617,7 @@ class _Judge:
                     number += 1
                     value = args[number] if number < len(args) else UNKNOWN
                 if option in {"-C", "--git-dir", "--work-tree"}:
+                    value = value if shell.plain(value) else "."
                     paths = frozenset(shell.plain(path) for path in self._absolute(value))
                     folders = paths if option == "-C" else folders | paths
                 odd = odd or not (option == "-C" or (option == "-c" and UNKNOWN not in value and not _GIT_RUNS.match(

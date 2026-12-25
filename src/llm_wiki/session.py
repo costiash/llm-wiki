@@ -47,6 +47,7 @@ class Stream:
 
     def __init__(self) -> None:
         self.tools: list[str] = []
+        self.model = ""
         self.result: dict[str, Any] | None = None
         self.last = ""
         # Whether the hooks of the wiki ran when the session started, and whether Claude has begun to work.
@@ -96,6 +97,7 @@ class Stream:
         if kind == "system" and about == "init":
             named = event.get("tools")
             self.tools = [str(tool) for tool in named] if isinstance(named, list) else []
+            self.model = str(event.get("model") or "")
         elif kind == "system" and about == "hook_response" and event.get("hook_event") == "SessionStart":
             self.greeted = True
         elif kind == "system" and about == "api_retry":

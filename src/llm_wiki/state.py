@@ -159,7 +159,8 @@ def with_result(ledger: bytes | None, result: Mapping[str, object]) -> bytes:
     existing = ledger or b""
     if existing and not existing.endswith(b"\n"):
         existing += b"\n"
-    return existing + (json.dumps(result, ensure_ascii=False) + "\n").encode()
+    # Half a letter, from the title of a PDF, becomes `\udc80`, which JSON reads as the same half letter.
+    return existing + (json.dumps(result, ensure_ascii=False) + "\n").encode("utf-8", "backslashreplace")
 
 
 def read_results(vault: Vault) -> list[dict[str, Any]]:
@@ -216,6 +217,8 @@ class Operation:
     failed_rounds: int = 0
     # Who sent the drafts back, one entry for each failed round: names of verifiers, or "validate".
     sent_back: list[str] = field(default_factory=list)
+    # What was wrong with them, in the same order.
+    objections: list[str] = field(default_factory=list)
     # Why the last `op verify` got no verdict from a verifier, and what kind of trouble that was.
     no_verdict: str = ""
     trouble: str = ""
@@ -241,7 +244,8 @@ class Operation:
     def is_sound(self) -> bool:
         """Whether a record read from disk has the right types."""
         texts = [self.base, self.passed, self.made, self.earlier, self.verdicts]
-        if not isinstance(self.sent_back, list) or not all(isinstance(names, str) for names in self.sent_back):
+        if not all(isinstance(those, list) and all(isinstance(text, str) for text in those)
+                   for those in (self.sent_back, self.objections)):
             return False
         return type(self.failed_rounds) is int and all(
             isinstance(part, dict) and all(isinstance(value, str) for value in part.values()) for part in texts

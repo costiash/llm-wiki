@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -20,7 +21,7 @@ import pytest
 from conftest import HOOKS, HookCase, page
 from pdf_file import build, lines
 
-from llm_wiki import audit, child, log, ops, pages, protocol, queue, sources, state, validate, verify
+from llm_wiki import audit, child, history, log, ops, pages, protocol, queue, sources, state, validate, verify
 from llm_wiki.ask import record, view, worker
 from llm_wiki.ask.draft import Draft
 from llm_wiki.errors import RefusedError
@@ -457,6 +458,11 @@ def test_a_question_from_the_project_is_answered_and_filed(asked: Wiki) -> None:
     dropped = state.read_bytes(asked.vault.queue_drops)
     assert len(filed) == 1, (done, dropped)
     assert [entry.operation for entry in log.parse(asked.vault.log.read_text(), "UTC")] == ["file"]
+    told = "\n".join(history.of(asked, filed[0]))
+    print(told)
+    assert re.search(r"by a session of its own \(claude-[^)]+\), checked by another one \(claude-[^)]+\)", told), told
+    assert re.search(r"checked by citation-verifier: (PASS|PARTIAL) \(claude-", told), told
+    assert "!" not in told, "nobody changed it, and no line is missing"
 
 
 def test_an_audit_of_code_in_the_project(asked: Wiki) -> None:

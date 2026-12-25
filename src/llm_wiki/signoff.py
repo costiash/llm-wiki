@@ -6,7 +6,7 @@ import os
 import re
 from pathlib import Path
 
-from llm_wiki import clock, log, pages, sources, state, tx
+from llm_wiki import clock, custody, log, pages, sources, state, tx
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.paths import Vault
 from llm_wiki.state import Wiki
@@ -91,7 +91,8 @@ def declare_baseline(wiki: Wiki, affirmed: dict[str, bool]) -> int:
                                                    *(f"Affirmed: {text}" for text in AFFIRMATIONS.values())])
         old, text = state.read_log(vault)
         writer.apply({vault.baseline: Change(None, state.dump_json(record)),
-                      vault.log: Change(old, log.append(text, entry, now).encode())})
+                      vault.log: Change(old, log.append(text, entry, now).encode())},
+                     custody.step("baseline", f"{len(rows)} sources", "declared", now))
         return len(rows)
 
 
@@ -102,11 +103,10 @@ def checkpoint(wiki: Wiki, *, neutral: bool) -> None:
         raise RefusedError("CHARTER.md names no focus question, so there is nothing a page could give away")
     with tx.writing(vault) as writer:
         now, answer = wiki.now(), "yes" if neutral else "no"
-        line = {"id": f"{now:%Y%m%d-%H%M%S}", "kind": "checkpoint", "ended": clock.stamp(now), "result": answer}
-        (old, text), ledger = state.read_log(vault), state.read_bytes(vault.ops_ledger)
+        old, text = state.read_log(vault)
         entry = log.Entry("checkpoint", f"reads as neutral: {answer}")
-        writer.apply({vault.log: Change(old, log.append(text, entry, now).encode()),
-                      vault.ops_ledger: Change(ledger, state.with_result(ledger, line))})
+        writer.apply({vault.log: Change(old, log.append(text, entry, now).encode())},
+                     custody.step("checkpoint", "reads as neutral", answer, now))
 
 
 def ingests_since_checkpoint(vault: Vault) -> tuple[int, bool]:

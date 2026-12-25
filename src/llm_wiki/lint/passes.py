@@ -144,8 +144,8 @@ def finish(wiki: Wiki, op_id: str) -> list[str]:
             "told": [finding.pages[0] for finding in this.findings if finding.kind == "unknown-in-log"],
         }
         changes = ops.bookkeeping(wiki, {}, log.Entry(LINT, "summary", lines))
-        changes |= ops.closing(wiki, operation.holder, "committed", record)
-        writer.apply(changes)
+        end, step = ops.closing(wiki, operation.holder, "committed", record)
+        writer.apply(changes | end, step)
         ops.clear(vault, op_id)
         return lines
 

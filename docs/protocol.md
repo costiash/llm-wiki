@@ -8,7 +8,8 @@ A wiki is worked on by several programs at once: a Claude session that writes dr
 2. **One place decides.** Whether a source is done is decided by one thing only: its page is live, and the ledger names it. Chat texts, exit codes and state files are hints.
 3. **Every wait has an end.** Whoever starts a program watches it, and stops it when it is lost or its time is over.
 4. **Whoever comes next cleans up.** Nothing has to be repaired by hand after a crash. No program of its own does the cleaning.
-5. **Silence is not failure.** A session that was lost gets another try. It never counts as a verdict about a draft or as the fault of a source, unless it happens again and again with the same source.
+5. **No change without a record.** A write says what it does and why, or it is not made. See the chain of custody below.
+6. **Silence is not failure.** A session that was lost gets another try. It never counts as a verdict about a draft or as the fault of a source, unless it happens again and again with the same source.
 
 ## Who watches whom
 
@@ -54,6 +55,25 @@ Every session gets an id before it starts. The batch writes the id down first (f
 - **What still runs?** Every program with this id in that variable. It is asked to end, and killed if it does not. A chat in which somebody looks at an old session does not have it, and stays.
 - **Whose operation is this?** An operation keeps the id of the session that began it. The clean-up abandons only operations of its own sessions, and never one that a person began, not even for the same source.
 - **Was the write done?** An interrupted write is undone first, then the batch looks whether the page is there.
+
+## The chain of custody
+
+Every step that changes the wiki adds one line to `.custody/ops.jsonl`: a new source, an ingest, a filed answer, each repair of a lint pass, a sign-off, an upgrade. The line is written in the same transaction as the change, by the only code that can write. So there is no change without a line, and no line without its change. (`adopt` copies the old sources first, and the line names them. If it is killed before that, no page and no list knows of them, and the next `adopt` goes on.) A write that says nothing about itself is refused; the one exception is an answer that begins to wait in the queue, which is no part of the wiki yet.
+
+| In the line | What it is for |
+|---|---|
+| what was done, when, and the source or the question | where a page comes from |
+| each verdict, the model that gave it, and every finding | what was known when the page went live |
+| what sent earlier drafts back | how it got there |
+| `accepted` or `decided` | that a person said yes |
+| `files`: every changed file with its hash before and after | that nobody else changed a page between two steps. If the hash before is not the one that the last step left, somebody did |
+| `prev`: the hash of the line before | that no line is missing or was changed. `wiki/.state/history.json` holds the hash of the last one, which no other line follows. If they do not fit, the next step shows it for good |
+
+`llm-wiki history` reads it, for one page, one source, one step or the last ones. `llm-wiki doctor` names every gap. A gap is nothing to repair, as nobody can bring back what is missing, but a person should know. Where git brought the work of two people together, the chain goes on from an earlier line; that is named too, and is no damage.
+
+The folder is closed for sessions of the project, like `raw/`: it holds what sessions found in drafts, and quotes from the sources. Git keeps it, so the tool takes out where on a computer the wiki is.
+
+The model of a verifier is the one that its session named. In a chat the tool cannot know which model wrote the drafts, and in a batch it knows the name in the settings. All this finds mistakes. Somebody who writes all lines anew can make a chain that holds.
 
 ## When Claude cannot be reached
 

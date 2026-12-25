@@ -3,39 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-from pathlib import Path
 
-from llm_wiki import child, ops, pages, protocol, rules, schema, state, tx
+from llm_wiki import child, ops, pages, protocol, rules, schema, state, tx, verdict
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.ingest import FIGURES, SOURCE_TEXT
 from llm_wiki.log import one_line
-from llm_wiki.paths import Vault
 from llm_wiki.rules import VERIFIERS
 from llm_wiki.state import Operation, Wiki
-
-CRITICAL, MINOR = "critical", "minor"
-_FINDING_FIELDS = ("severity", "page", "problem", "evidence")
-
-
-@dataclass(frozen=True)
-class Verdict:
-    agent: str
-    verdict: str
-    findings: list[dict[str, str]] = field(default_factory=list)
-
-    @property
-    def blocks(self) -> bool:
-        return self.verdict == VERIFIERS[self.agent].bad
-
-    def __str__(self) -> str:
-        lines = [f"{self.agent}: {self.verdict}"]
-        for finding in self.findings:
-            place = f"{finding['page']}: " if finding["page"] else ""
-            lines.append(f"- {finding['severity']}: {place}{finding['problem']}")
-            if finding["evidence"]:
-                lines.append(f"  evidence: {finding['evidence']}")
-        return "\n".join(lines)
+from llm_wiki.verdict import CRITICAL, FINDING_FIELDS, MINOR, Verdict
 
 
 def run(wiki: Wiki, op_id: str) -> list[Verdict]:
@@ -53,7 +28,7 @@ def run(wiki: Wiki, op_id: str) -> list[Verdict]:
                 raise RefusedError(f"{slug}: {own.taken(operation, slug)}")
         marks = state.staged_marks(vault, op_id)
         # A verdict whose text is lost still counts, and is asked for again.
-        agents = [agent for agent in own.judges(files) if _load(vault, operation, agent, digest) is None]
+        agents = [agent for agent in own.judges(files) if verdict.load(vault, operation, agent, digest) is None]
         questions = [child.Question(_prompt(wiki, operation, files, agent), _schema(agent),
                                     wiki.config.models.verifier, agent) for agent in agents]
     # Without the write lock: this takes minutes, and others may add sources meanwhile.
@@ -62,7 +37,7 @@ def run(wiki: Wiki, op_id: str) -> list[Verdict]:
     found, problems, troubles = {}, [], []
     for agent, answer in zip(agents, answers, strict=True):
         try:
-            found[agent] = _read(agent, answer)
+            found[agent] = _read(agent, answer, wiki.config.models.verifier)
         except ValueError as error:  # noqa: PERF203 - each answer counts for itself
             problems.append(f"{agent}: {one_line(str(error))}")
             troubles.append(answer.trouble or protocol.BROKEN)
@@ -83,67 +58,39 @@ def _record(  # noqa: PLR0913 - it writes down all that came out of one run
         if state.digest(files) != digest:
             raise RefusedError("staging changed while the verifiers were reading, so what they say is about other "
                                "drafts; run `op validate` and `op verify` again")
-        folder = _verdicts(vault, op_id)
-        folder.mkdir(exist_ok=True)
-        for agent, verdict in found.items():
+        verdict.folder(vault, op_id).mkdir(exist_ok=True)
+        for agent, new in found.items():
             key, order = f"{agent} {digest}", VERIFIERS[agent].verdicts
             before = operation.verdicts.get(key)
             # Two of these commands can run side by side. The stricter verdict counts.
-            if before is None or order.index(verdict.verdict) >= order.index(before):
-                counts = verdict
-            elif _load(vault, operation, agent, digest) is None:
-                counts = Verdict(agent, before, [_lost(agent, before, verdict.verdict), *verdict.findings])
+            if before is None or order.index(new.verdict) >= order.index(before):
+                counts = new
+            elif verdict.load(vault, operation, agent, digest) is None:
+                counts = Verdict(agent, before, [verdict.lost(agent, before, new.verdict), *new.findings], new.model)
             else:
                 continue
-            state.replace_file(folder / f"{agent}-{digest[:12]}.json", state.dump_json(vars(counts)))
+            verdict.save(vault, op_id, digest, counts)
             operation.verdicts[key] = counts.verdict
-        said = [_load(vault, operation, agent, digest) for agent in rules.of(operation).judges(files)]
-        everything = [verdict for verdict in said if verdict]
-        blocking = [verdict for verdict in everything if verdict.blocks]
+        said = [verdict.load(vault, operation, agent, digest) for agent in rules.of(operation).judges(files)]
+        everything = [each for each in said if each]
+        blocking = [each for each in everything if each.blocks]
         if blocking and operation.passed.get(ops.VERIFY) == digest:
             del operation.passed[ops.VERIFY]
         operation.no_verdict, operation.trouble = "; ".join(problems), trouble
         state.save_operation(vault, operation)
         if problems:
-            ops.note(wiki, writer, operation, ops.NO_VERDICT, {"reason": "; ".join(problems)})
+            writer.apply({}, ops.noting(wiki, operation, ops.NO_VERDICT, {"reason": "; ".join(problems)}))
         if blocking:
             ops.fail_round(wiki, writer, operation, RefusedError("\n".join(map(str, everything)) + (
-                f"\n{' and '.join(verdict.agent for verdict in blocking)} found something that must be repaired "
+                f"\n{' and '.join(each.agent for each in blocking)} found something that must be repaired "
                 f"before the pages can be written. {rules.of(operation).repair}") + (
-                f"\nno verdict: {'; '.join(problems)}" if problems else "")), [verdict.agent for verdict in blocking])
+                f"\nno verdict: {'; '.join(problems)}" if problems else "")), [each.agent for each in blocking])
         if problems:
             raise WikiError(f"no verdict: {'; '.join(problems)}\nThis says nothing about the drafts and is no failed "
                             "round. Run `op verify` again, or later if a usage limit was reached")
         operation.passed[ops.VERIFY] = digest
         state.save_operation(vault, operation)
         return everything
-
-
-def _verdicts(vault: Vault, op_id: str) -> Path:
-    return vault.staging(op_id).parent / "verdicts"
-
-
-def _lost(agent: str, before: str, now: str) -> dict[str, str]:
-    """Return a finding for a verdict nobody can read any more, and that was not given a second time."""
-    return {"severity": CRITICAL if before == VERIFIERS[agent].bad else MINOR, "page": "", "evidence": "",
-            "problem": f"the first verdict on these drafts was {before}, and its text is lost. Asked again, the "
-                       f"verifier said {now}, but the stricter verdict counts until the drafts change"}
-
-
-def _load(vault: Vault, operation: Operation, agent: str, digest: str) -> Verdict | None:
-    """Return a verdict that was written down, or None if it is not there in one piece.
-
-    The record of the operation counts, as it does for the commit. If it holds a stricter verdict than the file, the
-    text of that one is lost.
-    """
-    recorded = operation.verdicts.get(f"{agent} {digest}")
-    try:
-        data = state.load_object(_verdicts(vault, operation.id) / f"{agent}-{digest[:12]}.json")
-        found = _read(agent, child.Answer(data)) if recorded and data.get("agent") == agent else None
-    except (WikiError, ValueError):
-        return None
-    order = VERIFIERS[agent].verdicts
-    return found if found and recorded and order.index(found.verdict) >= order.index(recorded) else None
 
 
 def _schema(agent: str) -> dict[str, object]:
@@ -155,7 +102,7 @@ def _schema(agent: str) -> dict[str, object]:
             "problem": {"type": "string", "description": "what is wrong, and what would put it right"},
             "evidence": {"type": "string", "description": "the words you read, and in which file"},
         },
-        "required": list(_FINDING_FIELDS), "additionalProperties": False,
+        "required": list(FINDING_FIELDS), "additionalProperties": False,
     }
     return {
         "type": "object",
@@ -165,25 +112,10 @@ def _schema(agent: str) -> dict[str, object]:
     }
 
 
-def _read(agent: str, answer: child.Answer) -> Verdict:
-    """Check the form of an answer. If the verdict and the findings do not fit together, the stricter one counts."""
+def _read(agent: str, answer: child.Answer, model: str) -> Verdict:
     if answer.data is None:
         raise ValueError(answer.problem or "no answer")
-    verifier = VERIFIERS[agent]
-    verdict, findings = answer.data.get("verdict"), answer.data.get("findings")
-    if verdict not in verifier.verdicts or not isinstance(findings, list) or not all(
-        isinstance(finding, dict) and set(finding) == set(_FINDING_FIELDS)
-        and all(isinstance(value, str) for value in finding.values())
-        and finding["severity"] in {CRITICAL, MINOR} for finding in findings
-    ):
-        raise ValueError("an answer that does not have the form it was asked for")
-    if verdict == verifier.bad and not findings:
-        raise ValueError(f"{verdict} without saying why")
-    if any(finding["severity"] == CRITICAL for finding in findings):
-        verdict = verifier.bad
-    elif findings and verdict == verifier.good:
-        verdict = verifier.small
-    return Verdict(agent, verdict, [{name: one_line(text) for name, text in finding.items()} for finding in findings])
+    return verdict.read(agent, answer.data, answer.model or model)
 
 
 def _prompt(wiki: Wiki, operation: Operation, files: Mapping[str, bytes], agent: str) -> str:

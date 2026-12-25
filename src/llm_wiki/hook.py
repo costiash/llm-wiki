@@ -48,9 +48,12 @@ def is_elsewhere(vault: Vault, call: Mapping[str, Any]) -> bool:
         return False  # the guard looks closer
     if "\0" in path + cwd:  # no file can have such a name
         return False
+    if any(os.path.normpath(os.path.join(folder, path)).startswith(f"{root}/raw/")  # noqa: PTH118
+           for folder in (cwd, os.path.realpath(cwd)) for root in (vault.root, vault.root.resolve())):
+        return False  # raw/, or a link in it, can lead to another disk
     real = Path(os.path.realpath(os.path.join(cwd, path)))  # noqa: PTH118 - Path would take out a ..
     for folder in (real, *real.parents):  # through a mount, or in other capitals, it can have another path
         with contextlib.suppress(OSError, ValueError):
-            if folder.samefile(vault.root):
-                return False
+            if folder.samefile(vault.root) or (vault.raw.exists() and folder.samefile(vault.raw)):
+                return False  # raw/ can be a link to another disk
     return True

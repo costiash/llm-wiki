@@ -24,7 +24,7 @@ import pytest
 from conftest import CONFIG, HOOKS, YEAST, HookCase, page, run
 from pdf_file import BODY, build
 
-from llm_wiki import child, cli, config, log, ops, readers, sources, state, status, validate
+from llm_wiki import child, cli, config, custody, log, ops, readers, sources, state, status, validate
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.install import bundle, doctor, files, init, upgrade
 from llm_wiki.pages import parse
@@ -45,8 +45,10 @@ VAULT_FILES = {
 }
 PROJECT_FILES = {".claude/rules/llm-wiki.md", ".claude/settings.json", ".claude/skills/wiki-audit/SKILL.md",
                  ".claude/skills/wiki-consult/SKILL.md", ".claude/skills/wiki-queue/SKILL.md"}
-# What only a wiki in a project has: what was seen of it, and the lock that was held to write in it.
-BESIDE_FILES = {".llm-wiki/project-profile.json", "wiki/.state/ledger.lock"}
+# The first line of the history, and the lock that was held to write it.
+FIRST_STEP = {".custody/ops.jsonl", "wiki/.state/history.json", "wiki/.state/ledger.lock"}
+# What only a wiki in a project has: what was seen of it.
+BESIDE_FILES = {".llm-wiki/project-profile.json", *FIRST_STEP}
 IN_PROJECT = {"README.md", *PROJECT_FILES, *(f"llm-wiki/{path}" for path in VAULT_FILES | BESIDE_FILES)}
 WELL = child.Question("Well?", {}, "sonnet")
 
@@ -74,7 +76,7 @@ def test_an_empty_folder_gets_only_the_wiki(project: Path) -> None:
     (folder / "llm-wiki").mkdir()
     (folder / ".llm-wiki-new-x").mkdir()
     init.write(init.plan(folder))
-    assert tree(folder) == {f"llm-wiki/{path}" for path in VAULT_FILES}
+    assert tree(folder) == {f"llm-wiki/{path}" for path in VAULT_FILES | FIRST_STEP}
 
 
 def test_vault_only_leaves_the_project_alone(project: Path) -> None:
@@ -82,7 +84,7 @@ def test_vault_only_leaves_the_project_alone(project: Path) -> None:
     (project / ".claude" / "settings.json").write_text("{}")
     init.write(init.plan(project, vault_only=True, folder="wiki notes"))
     assert tree(project) == {"README.md", ".claude/settings.json", "wiki notes/.llm-wiki/project-profile.json",
-                             *(f"wiki notes/{path}" for path in VAULT_FILES)}
+                             *(f"wiki notes/{path}" for path in VAULT_FILES | FIRST_STEP)}
 
 
 def test_where_no_wiki_can_go(project: Path) -> None:
@@ -193,10 +195,24 @@ def test_an_interrupt_leaves_nothing_behind(project: Path, monkeypatch: pytest.M
     assert sorted(path.name for path in project.iterdir()) == [".git", "README.md"]
 
 
+def test_after_a_kill_a_wiki_alone_has_a_beginning(project: Path) -> None:
+    init.write(init.plan(project, vault_only=True))
+    vault = state.open_wiki(project).vault
+    shutil.rmtree(vault.ops_ledger.parent)
+    vault.history_end.unlink()
+    for _ in range(2):
+        upgrade.run(state.open_wiki(project))
+        assert [done["kind"] for done in state.read_results(vault)] == ["init"]
+    assert list(custody.gaps(vault)) == []
+
+
 def test_after_a_kill_upgrade_goes_on(project: Path) -> None:
     """The wiki goes first, so a kill between the two leaves a whole wiki, and a record of what is missing."""
     init.write(init.plan(project))
     shutil.rmtree(project / ".claude")
+    vault = state.open_wiki(project).vault
+    shutil.rmtree(vault.ops_ledger.parent)
+    vault.history_end.unlink()
     old, new = project / ".llm-wiki-new-old", project / ".llm-wiki-new-new"
     old.mkdir()
     new.mkdir()
@@ -205,6 +221,7 @@ def test_after_a_kill_upgrade_goes_on(project: Path) -> None:
         init.plan(project)
     upgrade.run(state.open_wiki(project))
     assert tree(project) == IN_PROJECT
+    assert list(custody.gaps(vault)) == []
     shutil.rmtree(project / "llm-wiki")
     shutil.rmtree(project / ".claude")
     init.write(init.plan(project))
@@ -906,7 +923,8 @@ def test_how_a_judge_is_started(installed: Wiki, monkeypatch: pytest.MonkeyPatch
     assert options["--permission-mode"] == "dontAsk"
     assert options["--setting-sources"] == "project"
     settings = json.loads(options["--settings"])
-    assert settings["permissions"]["deny"] == [f"Read(/{installed.vault.root}/raw/**)"]
+    assert settings["permissions"]["deny"] == [
+        f"Read(/{installed.vault.root}/raw/**)", f"Read(/{installed.vault.root}/.custody/**)"]
     assert settings["disableAllHooks"] is True
     assert settings["autoMemoryEnabled"] is False
     project = installed.vault.root.parent
@@ -980,10 +998,11 @@ def test_what_the_settings_of_the_wiki_hold(installed: Wiki) -> None:
     assert settings["autoMemoryEnabled"] is False
     assert set(settings["permissions"]["allow"]) == {
         "Bash(.llm-wiki/bin/llm-wiki op *)", "Bash(.llm-wiki/bin/llm-wiki status*)",
-        "Bash(.llm-wiki/bin/llm-wiki doctor*)", "Edit(/.work/ops/*/staging/**)"}
+        "Bash(.llm-wiki/bin/llm-wiki history*)", "Bash(.llm-wiki/bin/llm-wiki doctor*)",
+        "Edit(/.work/ops/*/staging/**)"}
     assert set(settings["permissions"]["ask"]) == {"Edit(/CHARTER.md)", "Edit(/guidance/**)", "Edit(/llm-wiki.yaml)"}
     assert set(settings["permissions"]["deny"]) == {"WebFetch", "WebSearch", *(f"Edit(/{path})" for path in (
-        "raw/**", "wiki/**", ".claude/**", ".llm-wiki/**", "CLAUDE.md", ".gitignore", ".gitattributes",
+        "raw/**", "wiki/**", ".custody/**", ".claude/**", ".llm-wiki/**", "CLAUDE.md", ".gitignore", ".gitattributes",
         ".work/ops/*/*.*", ".work/ops/*/figures/**", ".work/ops/*/verdicts/**", ".work/ops/*/earlier/**",
         ".work/asks/**", ".work/batch/**"))}
     (group,) = settings["hooks"]["PreToolUse"]

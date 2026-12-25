@@ -10,4 +10,5 @@ The first version. It can:
 - copy text, web pages and PDF files into the wiki as sources (`add`), and turn them into pages (`/wiki-ingest`, `/wiki-batch-ingest`)
 - answer questions from the project (`/wiki-consult`, `/wiki-audit`), with a second session that checks each answer, and inside the wiki (`/wiki-query`), where an answer is checked when it is filed
 - file checked answers (`/wiki-file-reviewed`), and find and repair what went wrong over time (`/wiki-lint`)
+- tell how a page came to be, step by step (`history`)
 - take over the pages of an older wiki (`adopt`)

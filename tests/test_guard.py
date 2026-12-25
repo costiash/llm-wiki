@@ -363,6 +363,7 @@ echo x > guidance/ingest.md
 sed -i s/a/b/ CHARTER.md
 echo > llm-wiki.yaml
 git checkout -- wiki
+git -C '' checkout -- wiki
 git -C .. stash
 git -c core.pager=x log
 git reset --hard

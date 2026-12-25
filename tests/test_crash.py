@@ -81,6 +81,7 @@ def files_in(folder: Path) -> Files:
 def content(wiki: Wiki) -> Files:
     """Everything a commit may change. `ready` stops the clock, so two commits write the same bytes."""
     files = files_in(wiki.vault.wiki)
+    files |= {f".custody/{name}": data for name, data in files_in(wiki.vault.ops_ledger.parent).items()}
     files.pop(".state/ledger.lock", None)
     return files
 
@@ -132,7 +133,7 @@ def test_a_commit_killed_at_any_line_is_all_or_nothing(ready: tuple[Wiki, str]) 
     new = content(wiki)
     assert {name for name in new if new[name] != old.get(name)} == {
         f"{YEAST}.md", f"{PROOFING}.md", "index.md", "log.md",
-        ".state/sources.json", ".state/pages.json", ".state/ops.jsonl",
+        ".state/sources.json", ".state/pages.json", ".state/history.json", ".custody/ops.jsonl",
     }
     assert set(old) - set(new) == {".state/op-lock.json"}
     outcomes, unfinished = [], 0
@@ -251,7 +252,7 @@ def test_everything_is_on_the_disk_before_the_first_live_file_changes(
     # Seven files: two pages, index, log, the ledgers of pages and results, and the lock. Only the changed page
     # and the lock existed before, and the lock is only deleted.
     copies = {event for event in events if event.startswith(("sync before-", "sync after-"))}
-    assert copies == {"sync before-1", "sync before-6", *(f"sync after-{number}" for number in range(6))}
+    assert copies == {"sync before-1", "sync before-7", *(f"sync after-{number}" for number in range(7))}
     assert copies <= set(events[:journal])
     assert {f"sync {folder}", "sync tx", "sync .tx.json.tmp"} <= set(events[:journal])
     assert events[journal + 1] == f"sync {folder}"

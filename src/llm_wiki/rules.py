@@ -142,6 +142,10 @@ class Plain:
     def also(self, wiki: Wiki, operation: Operation, created: list[str]) -> Changes:  # noqa: ARG002
         return {}
 
+    def origin(self, wiki: Wiki, operation: Operation) -> dict[str, object]:  # noqa: ARG002
+        """Return where the drafts come from, for the history, if that was not in this operation."""
+        return {}
+
 
 class Ingest(Plain):
     """One source: its page, the pages it changes, and a word about every other page of the source layer."""
@@ -458,6 +462,10 @@ class File(Answer):
 
     def also(self, wiki: Wiki, operation: Operation, created: list[str]) -> Changes:  # noqa: ARG002
         return {wiki.vault.queued(str(operation.queued)): Change(_queued(operation, wiki).data, None)}
+
+    def origin(self, wiki: Wiki, operation: Operation) -> dict[str, object]:
+        receipt = _queued(operation, wiki).answer.receipt
+        return {"answer": {"models": receipt.models, "attempts": receipt.attempts, "answered": receipt.answered}}
 
 
 def _queued(operation: Operation, wiki: Wiki) -> queue.Queued:

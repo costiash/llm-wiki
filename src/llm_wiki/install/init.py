@@ -12,10 +12,11 @@ import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from llm_wiki import clock, config, state, tx
+from llm_wiki import __version__, clock, config, custody, state, tx
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.install import files, observe
 from llm_wiki.install import project as project_side
@@ -36,6 +37,7 @@ class Plan:
     installation: Installation
     side: Side
     profile: dict[str, Any] | None  # what was seen of the project; None for an empty folder
+    now: datetime
 
     @property
     def vault(self) -> Path:
@@ -95,8 +97,9 @@ def plan(start: Path, *, folder: str = DEFAULT_FOLDER, name: str | None = None, 
         given = "--name does not work" if name else ("the name of this folder does not work as the name of the wiki. "
                                                      "Choose another one with --name")
         raise WikiError(f"{given}: {error}") from error
-    today = f"{clock.now(options.timezone):%Y-%m-%d}"
-    installation = files.render(settings, folder, today, with_project=not (vault_only or is_empty), charter={
+    now = clock.now(options.timezone)
+    with_project = not (vault_only or is_empty)
+    installation = files.render(settings, folder, f"{now:%Y-%m-%d}", with_project=with_project, charter={
         "purpose": about.purpose, "scope": about.scope, "focus_question": about.focus_question})
     side = project_side.new(Vault(vault), installation)
     record, profile = side.record, None if is_empty else observe.look(project, without=folder)
@@ -106,7 +109,7 @@ def plan(start: Path, *, folder: str = DEFAULT_FOLDER, name: str | None = None, 
     installation.vault[files.INSTALLED] = files.record(installation, record)
     if profile:
         installation.vault[files.PROFILE] = seen
-    return Plan(project, folder, installation, side, profile)
+    return Plan(project, folder, installation, side, profile, now)
 
 
 def no_project() -> set[Path]:
@@ -155,9 +158,8 @@ def write(plan: Plan) -> None:
             new.chmod(mode)
         try:
             new.rename(plan.vault)  # onto nothing, or onto an empty folder
-            if plan.side.changes:
-                with tx.writing(Vault(plan.vault)) as writer:
-                    writer.apply(plan.side.changes)
+            with tx.writing(Vault(plan.vault)) as writer:
+                writer.apply(plan.side.changes, custody.step("init", f"llm-wiki {__version__}", "made", plan.now))
         except BaseException as error:
             if not new.exists():  # so it was moved, even if the interrupt came right behind that
                 project_side.take_back(plan.project, plan.side)

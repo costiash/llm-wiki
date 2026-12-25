@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import DERIVED, PROOFING, SOURCE, YEAST, page
+from conftest import DERIVED, DONE, PROOFING, SOURCE, YEAST, page
 
 from llm_wiki import cli, log, ops, pages, state, tx, validate
 from llm_wiki.errors import RefusedError, WikiError
@@ -425,7 +425,7 @@ def test_a_full_disk_changes_nothing(wiki: Wiki, monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(Path, "replace", fail_third)
     with pytest.raises(OSError, match="No space"), tx.writing(vault) as writer:
-        writer.apply({vault.page(YEAST): Change(before, b"new"), vault.page(PROOFING): Change(None, b"new")})
+        writer.apply({vault.page(YEAST): Change(before, b"new"), vault.page(PROOFING): Change(None, b"new")}, DONE)
     assert vault.page(YEAST).read_bytes() == before
     assert not vault.page(PROOFING).exists()
     assert list(vault.transactions.iterdir()) == []
@@ -522,7 +522,7 @@ def test_a_failed_write_names_the_copy_of_an_edit_it_had_to_move(
 
         monkeypatch.setattr(tx, "_prepare", prepare_then_break)
         with pytest.raises(OSError, match="disk trouble"):
-            writer.apply({live: Change(before, b"new"), other: Change(other_before, None)})
+            writer.apply({live: Change(before, b"new"), other: Change(other_before, None)}, DONE)
     assert (live.read_bytes(), other.read_bytes()) == (before, other_before)
     (copy,) = wiki.vault.conflicts.iterdir()
     assert copy.read_bytes() == b"typed after it was replaced"
@@ -666,14 +666,14 @@ def test_a_write_keeps_file_permissions_and_refuses_links(wiki: Wiki, tmp_path: 
     live = wiki.vault.page(YEAST)
     live.chmod(0o640)
     with tx.writing(wiki.vault) as writer:
-        writer.apply({live: Change(live.read_bytes(), b"new")})
+        writer.apply({live: Change(live.read_bytes(), b"new")}, DONE)
         assert live.stat().st_mode & 0o777 == 0o640
         outside = tmp_path / "outside.md"
         outside.write_text("mine")
         live.unlink()
         live.symlink_to(outside)
         with pytest.raises(RefusedError, match="link to another file"):
-            writer.apply({live: Change(b"mine", b"new")})
+            writer.apply({live: Change(b"mine", b"new")}, DONE)
     assert outside.read_text() == "mine"
 
 

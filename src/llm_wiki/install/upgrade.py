@@ -11,10 +11,11 @@ import re
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from llm_wiki import __version__, state, tx
+from llm_wiki import __version__, custody, sources, state, tx
 from llm_wiki.ask import record as asks
 from llm_wiki.batch import record as batches
 from llm_wiki.errors import RefusedError, WikiError
@@ -88,13 +89,24 @@ def run(wiki: Wiki, *, with_project: bool = False) -> list[str]:
             more["profile"] = old["profile"]
         ledger = state.read_bytes(vault.installed)
         plan.changes[vault.installed] = Change(ledger, files.record(made, {**more, "beside": plan.beside}))
-        writer.apply(plan.changes)
+        changed = [path for path, change in plan.changes.items() if change.before != change.after]
+        before = old.get("version", "of an unknown version")
+        if changed or not vault.ops_ledger.exists():
+            writer.apply(plan.changes, _step(vault, before, wiki.now()))
         if not os.access(vault.launcher, os.X_OK):
             vault.launcher.chmod(0o755)
-    changed = [path for path, change in plan.changes.items() if change.before != change.after]
-    before = old.get("version", "of an unknown version")
     done = f"{len(changed)} file{'s' * (len(changed) != 1)} written"
     return [f"{vault.root}: llm-wiki {before} -> {__version__}, {done}", *plan.said]
+
+
+def _step(vault: Vault, before: str, now: datetime) -> custody.Step:
+    try:
+        is_new = not (vault.ops_ledger.exists() or state.load_pages_ledger(vault) or sources.load(vault))
+    except WikiError:
+        is_new = False
+    if is_new:
+        return custody.step("init", f"llm-wiki {__version__}", "made", now)  # `init` was killed before it wrote this
+    return custody.step("upgrade", f"{before} -> {__version__}", "done", now)
 
 
 def from_the_installation() -> None:

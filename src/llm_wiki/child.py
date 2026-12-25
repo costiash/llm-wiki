@@ -37,6 +37,8 @@ class Answer:
     tools: list[str] = field(default_factory=list)
     # The kind of trouble, from protocol.TROUBLES, if there was no answer.
     trouble: str = ""
+    # Which model it was, by its full name. The settings can say `opus`, which is another one next year.
+    model: str = ""
 
 
 def program() -> str:
@@ -158,11 +160,12 @@ def _answer(session: Session, asked: int) -> Answer:
     if not isinstance(data, dict):
         return Answer(None, "the session gave no answer in the form it was asked for", tools,
                       protocol.BROKEN)
-    return Answer(data, None, tools)
+    return Answer(data, None, tools, model=session.stream.model)
 
 
 def settings(root: Path) -> dict[str, object]:
-    """Return the settings for every session the tool starts: nothing from outside the wiki, and raw/ is closed."""
+    """Return the settings for every session the tool starts: nothing from outside the wiki, and raw/ and .custody/
+    are closed."""
     # The exclude list, unlike the rules, takes a backslash in a path for a slash.
     # The home folder, too: a person's own instructions load everywhere.
     above = [*root.parents, Path.home(), Path.home().resolve()]
@@ -173,7 +176,8 @@ def settings(root: Path) -> dict[str, object]:
     return {
         "autoMemoryEnabled": False,
         "claudeMdExcludes": excludes,
-        "permissions": {"deny": [f"Read(/{pattern(root)}/raw/**)"]},  # two slashes mean "absolute"
+        # Two slashes mean "absolute".
+        "permissions": {"deny": [f"Read(/{pattern(root)}/{name}/**)" for name in ("raw", ".custody")]},
     }
 
 

@@ -136,7 +136,7 @@ def asked(agent: str) -> int:
     calls.write_text("\n".join([*before, json.dumps({"arguments": sys.argv[1:], "stdin": sys.stdin.read()})]))
     todo = json.loads(os.environ["FAKE_ASK"])[agent]
     does = todo[min(len(before), len(todo) - 1)]
-    say(type="system", subtype="init", tools=["Read", "Glob", "Grep", "StructuredOutput"])
+    say(type="system", subtype="init", model="fake-model-5", tools=["Read", "Glob", "Grep", "StructuredOutput"])
     if "run" in does:
         subprocess.run(["sh", "-c", does.pop("run")], check=True)
     if does.pop("kill", False):  # the worker, which started this
@@ -184,7 +184,8 @@ def main() -> int:  # noqa: C901, PLR0912 - one step per way to behave
         print("API Error: no luck", file=sys.stderr)
         return 1
     tools = ["Read", "Glob", "Grep", "StructuredOutput", *(["Bash"] if mode == "extra tool" else [])]
-    print(json.dumps({"type": "system", "subtype": "init", "tools": 5 if mode == "tools of a kind" else tools}))
+    print(json.dumps({"type": "system", "subtype": "init", "model": "fake-model-5",
+                      "tools": 5 if mode == "tools of a kind" else tools}))
     print("not json")
     if mode == "deep":
         print("[" * 300_000)

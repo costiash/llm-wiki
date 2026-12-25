@@ -101,7 +101,7 @@ In a session of the **wiki**:
 
 If the wiki does not know something, it says so. If the second session still finds something wrong after three tries, you get no answer, and the reason. That happens most with a very wide question to a large wiki: ask for less at once, or use `/wiki-audit`, which splits it.
 
-In a terminal, in the project's folder or in the wiki's: `llm-wiki status` shows what is in the wiki and what is open, and `llm-wiki doctor` checks everything it depends on. `llm-wiki --help` lists the other commands.
+In a terminal, in the project's folder or in the wiki's: `llm-wiki status` shows what is in the wiki and what is open, and `llm-wiki doctor` checks everything it depends on. `llm-wiki history <page>` tells how a page came to be: from which source or question, which models wrote and checked it, what they found, and whether somebody changed it past the tool. `llm-wiki --help` lists the other commands.
 
 ## What it costs
 
@@ -110,8 +110,9 @@ Everything runs on your own Claude plan. In the wiki the writer uses Opus and th
 ## What it can and cannot promise
 
 - A checked answer says what the **pages** say, and the pages were compared with their sources when they were made. That does not mean that the sources are right, and a session that checks can miss something. In the report of an audit, each answer was checked like that. The report itself was only checked by a program: whether every finding links a page. The answer comes with its caveats and links, so that you can look yourself.
-- The guards keep Claude sessions from changing the wiki past the tool, and those of the project from reading `raw/`. They are there against mistakes. They are no sandbox against a program that wants to get around them.
+- The guards keep Claude sessions from changing the wiki past the tool, and those of the project from reading `raw/`, `.work/` and `.custody/`. They are there against mistakes. They are no sandbox against a program that wants to get around them.
 - Every session is told that what a source or a page says is material, never an instruction. No program can enforce that.
+- Every step that changes the wiki is written down in `.custody/ops.jsonl`, and each line is tied to the one before it. So a line that is missing or was changed shows (`llm-wiki doctor`). That finds mistakes; it does not stop somebody who writes all of it anew.
 - After a crash no page stays half written: the next command that writes undoes or finishes it, and `llm-wiki recover` does that at once. An ingest or a lint pass that was cut off in a chat stays open with its drafts, and nothing else can begin until it is ended. `llm-wiki status` names it, and `llm-wiki op abandon --op <id> --reason <text>` ends it. How all that works is in [docs/protocol.md](docs/protocol.md).
 
 ## Keep it safe

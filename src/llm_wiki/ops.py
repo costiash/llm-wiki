@@ -10,7 +10,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from llm_wiki import clock, index, log, pages, protocol, rules, schema, session, state, tx, validate
+from llm_wiki import clock, custody, index, log, pages, protocol, rules, schema, session, state, tx, validate, verdict
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.paths import SYSTEM_PAGES, Vault
 from llm_wiki.state import Operation, Wiki
@@ -23,6 +23,8 @@ _DELETED = (f"the live page was deleted since it was staged. To go on without it
 VALIDATE = "validate"
 VERIFY = "verify"
 NO_VERDICT = "no verdict"
+KINDS = frozenset({"ingest", "query", "file", rules.LINT})
+_LONG = 4000  # letters; what sent drafts back is kept for the history up to here
 
 
 @dataclass(frozen=True)
@@ -385,12 +387,14 @@ def fail_round(
         raise FailedRepairError(str(error)) from error
     operation.failed_rounds += 1
     operation.sent_back.append(" ".join(who))
+    said = str(error).encode("utf-8", "backslashreplace").decode()  # it can quote the name of any file
+    operation.objections.append(said if len(said) <= _LONG else f"{said[:_LONG]} …")
     operation.no_verdict = operation.trouble = ""  # there was one, or the code checks said enough
     state.save_operation(wiki.vault, operation)
     left = MAX_FAILED_ROUNDS - operation.failed_rounds
     if left > 0:
         raise RefusedError(f"{error}\nrounds left: {left}") from error
-    _abandon(wiki, writer, operation.holder, f"{MAX_FAILED_ROUNDS} failed rounds", about(operation))
+    _abandon(wiki, writer, operation.holder, f"{MAX_FAILED_ROUNDS} failed rounds", about(wiki, operation))
     drafts = wiki.vault.staging(operation.id)
     raise RefusedError(f"{error}\nThat was the last round. The operation is abandoned; the drafts are in {drafts} "
                        "until the next operation begins.") from error
@@ -421,7 +425,7 @@ def commit(
         if why := own.commit_refusal(wiki):
             raise RefusedError(why)
         said = {name: operation.verdicts.get(f"{name} {now_staged}") for name in own.judges(files)}
-        if any(verdict in {None, rules.VERIFIERS[name].bad} for name, verdict in said.items()):
+        if any(each in {None, rules.VERIFIERS[name].bad} for name, each in said.items()):
             raise RefusedError("run `op verify` first: the verifiers have not passed exactly these drafts")
         if said.get("citation-verifier") == rules.PARTIAL and not accept_partial:
             raise RefusedError("the citation check found small gaps. A person decides whether the page is filed with "
@@ -437,20 +441,21 @@ def commit(
             raise RefusedError("no staged page differs from the live one, so there is nothing to commit")
         changes = {vault.page(slug): pairs[slug] for slug in [*created, *changed]}
         changes |= {**own.also(wiki, operation, created), **(also() if also else {})}
-        verdicts = [f"{name.split('-')[0].capitalize()}: {verdict}" for name, verdict in said.items()]
+        verdicts = [f"{name.split('-')[0].capitalize()}: {each}" for name, each in said.items()]
         entry = log.Entry(operation.kind, own.subject(operation, created),
                           [*own.lines(operation, created, updated, traced), *verdicts, *lines])
         record: dict[str, object] = {"created": created, "updated": updated}
         record |= {"traced": traced} if traced else {}
-        record |= about(operation)
-        record |= {"verdicts": said} if said else {}
+        record |= about(wiki, operation) | verdict.for_history(vault, operation, now_staged, said)
+        record |= {"accepted": True} if said.get("citation-verifier") == rules.PARTIAL else {}
+        record |= own.origin(wiki, operation)
         # A line the tool adds does not vouch for the rest of a page that somebody changed by hand.
         ledger = state.load_pages_ledger(vault)
         by_hand = {slug for slug in changed if f"{slug}.md" in operation.made
                    and ledger.get(slug) != state.sha256(pairs[slug].before or b"")}
         changes |= bookkeeping(wiki, {slug: staged[slug][0] for slug in [*created, *changed]}, entry, by_hand)
-        changes |= closing(wiki, operation.holder, protocol.COMMITTED, record)
-        writer.apply(changes)
+        end, done = closing(wiki, operation.holder, protocol.COMMITTED, record)
+        writer.apply(changes | end, done)
         clear(vault, op_id)
         return Commit(created, updated, traced)
 
@@ -495,29 +500,32 @@ def bookkeeping(
     }
 
 
-def closing(wiki: Wiki, current: state.Holder, result: str, details: Mapping[str, object]) -> Changes:
-    """Return the changes that end an operation: its line in ops.jsonl, and no lock."""
-    line = {**vars(current), "ended": clock.stamp(wiki.now()), "result": result, **details}
-    ledger, lock = (state.read_bytes(path) for path in (wiki.vault.ops_ledger, wiki.vault.op_lock))
-    return {
-        wiki.vault.ops_ledger: Change(ledger, state.with_result(ledger, line)),
-        wiki.vault.op_lock: Change(lock, None),
-    }
+def closing(
+    wiki: Wiki, current: state.Holder, result: str, details: Mapping[str, object],
+) -> tuple[Changes, custody.Step]:
+    """Return what ends an operation: no lock any more, and the step for the history."""
+    lock = state.read_bytes(wiki.vault.op_lock)
+    return {wiki.vault.op_lock: Change(lock, None)}, _step(wiki, current, result, details)
 
 
-def about(operation: Operation) -> dict[str, object]:
+def _step(wiki: Wiki, current: state.Holder, result: str, details: Mapping[str, object]) -> custody.Step:
+    return {**vars(current), "ended": clock.stamp(wiki.now()), "result": result, **details}
+
+
+def about(wiki: Wiki, operation: Operation) -> dict[str, object]:
     """Return what the line in ops.jsonl says about the way an operation went. A batch reads it."""
     return {**({"source": operation.source} if operation.source else {}),
-            **({"sent_back": operation.sent_back} if operation.sent_back else {}),
-            **({"session": operation.session} if operation.session else {}),
+            **({"sent_back": operation.sent_back, "objections": operation.objections} if operation.sent_back else {}),
+            **({"session": operation.session, "author": wiki.config.models.author} if operation.session else {}),
             **({"queued": operation.queued} if operation.queued else {}),
+            **({"question": operation.question} if operation.question else {}),
             **({"no_verdict": operation.no_verdict, "trouble": operation.trouble} if operation.no_verdict else {})}
 
 
 def _abandon(
     wiki: Wiki, writer: tx.Writer, current: state.Holder, reason: str, known: Mapping[str, object],
 ) -> None:
-    writer.apply(closing(wiki, current, protocol.ABANDONED, {"reason": log.one_line(reason), **known}))
+    writer.apply(*closing(wiki, current, protocol.ABANDONED, {"reason": log.one_line(reason), **known}))
 
 
 def abandon(wiki: Wiki, op_id: str, reason: str) -> None:
@@ -534,7 +542,7 @@ def abandon(wiki: Wiki, op_id: str, reason: str) -> None:
             raise RefusedError(f"operation {op_id} is not the open one; the lock is held by {current}")
         known: dict[str, object] = {}
         with contextlib.suppress(WikiError):  # a damaged record is one of the reasons to end an operation
-            known = about(state.load_operation(wiki.vault, op_id))
+            known = about(wiki, state.load_operation(wiki.vault, op_id))
         _abandon(wiki, writer, current, reason, known)
 
 
@@ -542,26 +550,15 @@ def decline(wiki: Wiki, question: str, why: str) -> None:
     """Log a question whose answer was not filed. The log shows what was asked, also when nothing came of it."""
     vault = wiki.vault
     with tx.writing(vault) as writer:
-        now = clock.stamp(wiki.now())
         entry = log.Entry("query", short(question), [f"Question: {question}", f"Filed: {why}"])
-        line = {"id": uuid.uuid4().hex[:12], "kind": "query", "subject": short(question), "started": now, "ended": now,
-                "result": "declined", "reason": why}
-        (old_log, entries), ledger = state.read_log(vault), state.read_bytes(vault.ops_ledger)
-        writer.apply({
-            vault.log: Change(old_log, log.append(entries, entry, wiki.now()).encode()),
-            vault.ops_ledger: Change(ledger, state.with_result(ledger, line)),
-        })
+        old_log, entries = state.read_log(vault)
+        writer.apply({vault.log: Change(old_log, log.append(entries, entry, wiki.now()).encode())},
+                     custody.step("query", short(question), "declined", wiki.now(), question=question, reason=why))
 
 
-def note(wiki: Wiki, writer: tx.Writer, operation: Operation, result: str, details: Mapping[str, object]) -> None:
-    """Add a line about an operation that goes on."""
-    writer.apply(noting(wiki, operation, result, details))
-
-
-def noting(wiki: Wiki, operation: Operation, result: str, details: Mapping[str, object]) -> Changes:
-    ledger = state.read_bytes(wiki.vault.ops_ledger)
-    line = {**vars(operation.holder), "ended": clock.stamp(wiki.now()), "result": result, **details}
-    return {wiki.vault.ops_ledger: Change(ledger, state.with_result(ledger, line))}
+def noting(wiki: Wiki, operation: Operation, result: str, details: Mapping[str, object]) -> custody.Step:
+    """Return a step of an operation that goes on."""
+    return _step(wiki, operation.holder, result, details)
 
 
 def short(question: str) -> str:

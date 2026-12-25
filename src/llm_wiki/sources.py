@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
-from llm_wiki import clock, readers, state, tx
+from llm_wiki import clock, custody, readers, state, tx
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.paths import Vault
 from llm_wiki.readers import Origin, web
@@ -141,7 +141,8 @@ def add(wiki: Wiki, item: str, *, different: bool = False) -> Added:
             replaces=earlier.id if earlier else None,
         )
         changes = {} if found.inside else {vault.root / source.path: Change(None, found.data)}
-        writer.apply({**changes, vault.sources_ledger: Change(ledger, dump([*sources, source]))})
+        writer.apply({**changes, vault.sources_ledger: Change(ledger, dump([*sources, source]))},
+                     custody.step("source", source.path, "added", wiki.now(), source=source.id, origin=source.origin))
     return Added(source, document.warnings, earlier)
 
 

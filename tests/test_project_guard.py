@@ -30,6 +30,56 @@ echo '{}' > llm-wiki/wiki/.state/queue/20260102-030405-abcdef.json
 cd llm-wiki && echo x > wiki/a.md
 cd llm-wiki; rm -r .claude
 python3 -c "open('llm-wiki/wiki/a.md','w').write('x')"
+TOOL history source-lee2020-sourdough
+llm-wiki history
+cd llm-wiki && .llm-wiki/bin/llm-wiki history --last 5
+bash -c 'TOOL history'
+python3 llm-wiki/.llm-wiki/llm-wiki.pyz history
+env TOOL history
+PYTHONPATH=llm-wiki/.llm-wiki/llm-wiki.pyz python3 -m llm_wiki history
+echo x >> llm-wiki/.custody/ops.jsonl
+rm -r llm-wiki/.custody
+cat llm-wiki/.custody/ops.jsonl
+grep -rn x llm-wiki --exclude-dir=raw
+grep -rn x llm-wiki --exclude-dir=raw --exclude-dir=.custody
+grep -rn x llm-wiki --exclude=raw --exclude=.custody --exclude=.work
+grep -rn x llm-wiki --exclude='*.md' --include='*.md'
+rg x llm-wiki -g '!llm-wiki/raw/**' -g '*.md'
+cd llm-wiki && rg x -g '!raw/**' -g '*.md'
+rg x llm-wiki -g '!*wiki*'
+rg rye -t py -g 'llm-wiki/**'
+rg x llm-wiki -t py -g '*.md'
+rg x llm-wiki --iglob '*.md' -g '!llm-wiki/raw/**'
+grep -rn x llm-wiki --include='*.md' --exclude-dir=raw
+grep -rn x llm-wiki --exclude-dir='{raw,.custody,.work}'
+cd src && rg x ../llm-wiki -g '!.*'
+cd src && rg x "$PWD/../llm-wiki" -g '!../llm-wiki/raw/**'
+cd src && git diff -- ../llm-wiki ':!.*'
+cd src && git diff -- ../llm-wiki ':!*/raw/*' ':!*/.custody/*'
+git diff -- llm-wiki ':!*/raw' ':!*/.custody'
+git -C '' diff -- llm-wiki
+grep -rn x llm-wiki --exclude-dir=llm-wiki/raw --exclude-dir=.custody
+rg x llm-wiki -g '!raw/**'
+rg x llm-wiki -g '!./llm-wiki/raw/**'
+rg x llm-wiki -g 'llm-wiki/raw/**'
+cd src && rg x ../llm-wiki -g '!llm-wiki/raw/**'
+git diff -- llm-wiki ':!raw' ':!.custody'
+cd src && git diff ../llm-wiki ':!llm-wiki/raw' ':!llm-wiki/.custody'
+rg --hidden x llm-wiki -g '!raw'
+rg -uu x llm-wiki -g '!raw'
+rg -. x llm-wiki -g '!raw'
+cd llm-wiki && rg x -g .custody -g '.custody/**'
+git log -p -- llm-wiki ':!llm-wiki/raw'
+cd llm-wiki && tail -1 .custody/ops.jsonl
+cd llm-wiki/.custody && cat *
+grep -rn rye llm-wiki/.custody
+jq . llm-wiki/.custody/ops.jsonl
+git diff llm-wiki/.custody
+git show HEAD:llm-wiki/.custody/ops.jsonl
+git log -p -- llm-wiki/.custody
+find llm-wiki/.custody -type f -exec cat {} +
+python3 -c "print(open('llm-wiki/.custody/ops.jsonl').read())"
+python3 -c "from pathlib import Path; w = Path('llm-wiki'); print((w / '.custody' / 'ops.jsonl').read_text())"
 TOOL op begin ingest a.md
 TOOL lint begin
 TOOL batch run --detach
@@ -189,6 +239,9 @@ rg -l foo | xargs sed -i 's/foo/bar/g'
 git grep -l foo | xargs sed -i 's/foo/bar/g'
 find . -name '*.md' | xargs sed -i 's/a/b/'
 sed -i 's/foo/bar/g' $(grep -rl foo .)
+rg -l foo -t py -g '*.md' | xargs sed -i 's/foo/bar/g'
+rg -l foo -g '!llm-wiki/**' -g '*.md' | xargs sed -i 's/foo/bar/g'
+cd src && rg -l foo .. -g '!.*' | xargs sed -i 's/foo/bar/g'
 find . -name '*.md' | while read -r f; do sed -i s/a/b/ "$f"; done
 for f in $(git ls-files '*.md'); do sed -i s/a/b/ "$f"; done
 python3 - <<'EOF' ⏎ from pathlib import Path ⏎ for p in Path('.').rglob('*.md'): p.write_text(p.read_text().replace('foo','bar')) ⏎ EOF
@@ -305,9 +358,19 @@ grep -n "llm-wiki/raw" .gitignore
 grep -rn x . --exclude-dir llm-wiki
 grep -rn x . --exclude-dir=llm-wiki
 ag x --ignore llm-wiki
-grep -rn x llm-wiki --exclude-dir=raw
+grep -rn x llm-wiki --exclude-dir=raw --exclude-dir=.custody --exclude-dir=.work
 rg x llm-wiki -g '!raw'
-rg x llm-wiki -g '!raw/**'
+rg x llm-wiki -g '!raw/'
+ag x llm-wiki --ignore raw
+rg x llm-wiki -g '*.md' -g '!llm-wiki/raw/**'
+git diff -- llm-wiki ':!*/raw/*' ':!*/.custody/*'
+git diff -- llm-wiki ':(exclude,glob)**/raw/**' ':^llm-wiki/.custody/'
+fd -e md -E 'llm-wiki/**' | xargs sed -i s/a/b/
+rg x llm-wiki -g '!llm-wiki/raw/**'
+rg x llm-wiki -g '!**/raw/**'
+cd llm-wiki && rg x -g '!raw/**'
+cd llm-wiki && git diff . ':!raw' ':!.custody'
+git diff llm-wiki ':(top,exclude)llm-wiki/raw' ':!/llm-wiki/.custody'
 rg -l x llm-wiki
 find . -path ./llm-wiki/raw -prune -o -name '*.md' -exec cat {} +
 find . -name '*.md' -not -path './llm-wiki/raw/*' | xargs grep -n x
@@ -356,7 +419,7 @@ git ls-files | grep -E '\.(py|js)$' | xargs perl -pi -e 's/foo/bar/g'
 git ls-files | grep -v '^llm-wiki/' | xargs sed -i 's/a/b/'
 git grep -ln rye -- llm-wiki
 git grep -li rye -- llm-wiki
-rg x llm-wiki -g '!{raw,.work}/**'
+rg x llm-wiki -g '!{raw,.work}'
 rg x -g '!llm-wiki/raw'
 rg -t py x llm-wiki
 python3 -c "import os; print(os.listdir('llm-wiki/raw'))"
@@ -368,7 +431,7 @@ git diff --raw -- llm-wiki/raw
 git diff --compact-summary -- llm-wiki
 git show -s HEAD -- llm-wiki
 git cat-file -s HEAD:llm-wiki/raw/a.md
-git diff -- llm-wiki ':!llm-wiki/raw'
+git diff -- llm-wiki ':!llm-wiki/raw' ':!llm-wiki/.custody'
 git diff
 git diff HEAD~1
 git show
@@ -498,6 +561,9 @@ def test_a_name_that_nobody_knows_beside_the_wiki(busy: Wiki, command: str, kind
     ("Read", {"file_path": "llm-wiki/raw/a.md"}, guard.DENY),
     ("Read", {"file_path": "{around}/link/raw/a.md"}, guard.DENY),
     ("Read", {"file_path": "raw/a.md"}, None),
+    ("Read", {"file_path": "llm-wiki/.custody/ops.jsonl"}, guard.DENY),
+    ("Grep", {"pattern": "rye", "path": "llm-wiki/.custody"}, guard.DENY),
+    ("Write", {"file_path": "llm-wiki/.custody/ops.jsonl"}, guard.DENY),
     ("Read", {"file_path": "llm-wiki/wiki/index.md"}, None),
     ("Grep", {"pattern": "rye", "path": "llm-wiki/raw"}, guard.DENY),
     ("Grep", {"pattern": "llm-wiki/raw/a"}, None),
@@ -507,11 +573,19 @@ def test_a_name_that_nobody_knows_beside_the_wiki(busy: Wiki, command: str, kind
     ("Grep", {"pattern": "rye", "path": "llm-wiki", "glob": "*.md", "output_mode": "content"}, guard.DENY),
     ("Grep", {"pattern": "rye", "glob": "llm-wiki/**/*.md", "output_mode": "content"}, guard.DENY),
     ("Grep", {"pattern": "rye", "path": "llm-wiki", "glob": "wiki/**/*.md", "output_mode": "content"}, None),
-    ("Grep", {"pattern": "rye", "path": "llm-wiki", "glob": "!raw/**", "output_mode": "content"}, None),
+    ("Grep", {"pattern": "rye", "path": "llm-wiki", "glob": "!{raw,.custody}", "output_mode": "content"}, None),
+    ("Grep", {"pattern": "rye", "path": "llm-wiki", "glob": "!raw/**", "output_mode": "content"}, guard.DENY),
     ("Grep", {"pattern": "rye", "path": "llm-wiki/wiki", "output_mode": "content"}, None),
     ("Grep", {"pattern": "rye", "path": "llm-wiki"}, None),
-    ("Grep", {"pattern": "rye", "path": "llm-wiki", "glob": "!{raw,.work}/**", "output_mode": "content"}, None),
+    ("Grep", {"pattern": "rye", "path": "llm-wiki", "glob": "!llm-wiki/{raw,.work,.custody}/**", "output_mode": "content"},
+     None),
+    ("Grep", {"pattern": "rye", "path": "llm-wiki", "glob": "!{raw,.custody}/**", "output_mode": "content"}, guard.DENY),
     ("Grep", {"pattern": "rye", "path": "llm-wiki/.work", "output_mode": "content"}, guard.DENY),
+    ("Grep", {"pattern": "rye", "path": "llm-wiki/.work", "glob": "!{raw,.custody}", "output_mode": "content"},
+     guard.DENY),
+    ("Grep", {"pattern": "rye", "glob": "**/raw/*.md", "output_mode": "content"}, guard.DENY),
+    ("Grep", {"pattern": "rye", "glob": "src/raw*.py", "output_mode": "content"}, None),
+    ("Grep", {"pattern": "rye", "path": "llm-wiki", "glob": "!*wiki*", "output_mode": "content"}, guard.DENY),
     ("Grep", {"pattern": "rye", "path": "llm-wiki", "glob": ".work/**", "output_mode": "content"}, guard.DENY),
     ("Read", {"file_path": "src/a\0.py"}, None),
     ("Edit", {"file_path": "src/a\0.py"}, None),
@@ -538,6 +612,43 @@ def test_the_other_tools(busy: Wiki, name: str, given: dict[str, str], kind: str
     assert (said and said.kind) == kind
     call = {"tool_name": name, "tool_input": given, "cwd": str(busy.vault.root.parent)}
     assert not (kind and hook.is_elsewhere(busy.vault, call)), "the short way never lets through what the guard refuses"
+
+
+def test_a_link_in_raw_is_closed_as_well(busy: Wiki, tmp_path: Path) -> None:
+    (tmp_path / "papers").mkdir()
+    (tmp_path / "papers" / "a.md").write_text("x")
+    (busy.vault.raw / "papers").symlink_to(tmp_path / "papers")
+    path = "llm-wiki/raw/papers/a.md"
+    for said in (bash(busy, f"cat {path}"), ask(busy, "Read", file_path=path), ask(busy, "Write", file_path=path)):
+        assert said
+        assert said.kind == guard.DENY
+    call = {"tool_name": "Read", "tool_input": {"file_path": path}, "cwd": str(busy.vault.root.parent)}
+    assert not hook.is_elsewhere(busy.vault, call)
+
+
+@pytest.mark.parametrize("command", [
+    "cat llm-wiki/raw/a.md", "cat {disk}/a.md", "echo x > llm-wiki/raw/a.md", "rm {disk}/a.md", "grep -rn x llm-wiki/raw",
+    "cd llm-wiki/raw && cat a.md",
+])
+def test_raw_on_another_disk_is_closed_as_well(busy: Wiki, tmp_path: Path, command: str) -> None:
+    disk = tmp_path / "disk"
+    busy.vault.raw.rename(disk)
+    busy.vault.raw.symlink_to(disk)
+    said = bash(busy, command.format(disk=disk))
+    assert said
+    assert said.kind == guard.DENY
+    for path in ("llm-wiki/raw/a.md", str(disk / "a.md")):
+        for tool in ("Read", "Edit"):
+            said = ask(busy, tool, file_path=path)
+            assert said
+            assert said.kind == guard.DENY
+            call = {"tool_name": tool, "tool_input": {"file_path": path}, "cwd": str(busy.vault.root.parent)}
+            assert not hook.is_elsewhere(busy.vault, call)
+    disk.rename(tmp_path / "gone")  # not mounted
+    call = {"tool_name": "Write", "tool_input": {"file_path": "llm-wiki/raw/a.md"}, "cwd": str(busy.vault.root.parent)}
+    assert not hook.is_elsewhere(busy.vault, call)
+    assert bash(busy, f"cat {tmp_path / 'disk-2' / 'a.md'}") is None
+    assert bash(busy, "git diff -- llm-wiki ':!llm-wiki/raw' ':!llm-wiki/.custody'") is None
 
 
 @pytest.mark.parametrize(("path", "cwd", "is_short"), [

@@ -7,9 +7,13 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import functools
+import glob
+import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from llm_wiki import programs, shell
 
@@ -27,7 +31,31 @@ _TAKES = {"rg": "efgtTmABCjMErd", "ag": "ABCGgmpW", "ack": "ABCgm", "ugrep": "ef
 _NAMES = {"l", "c", "q", "files", "files-with-matches", "files-without-match", "files-without-matches", "count",
           "count-matches", "quiet"}
 _TEXTS = {"md", "markdown", "txt", "json", "yaml", "yml"}
+_LEAVES_OUT = {"exclude": "files", "exclude-dir": "folders", "ignore": "all", "ignore-dir": "folders",
+               "ignore-directory": "folders"}
+_MAGIC = {"!": "exclude", "^": "exclude", "/": "top"}
 _BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
+
+
+class Rule(NamedTuple):
+    """A pattern of names that a search looks into, or leaves alone."""
+
+    form: str
+    takes: bool
+    on: str = "all"  # or only "folders", or only "files"
+
+    def fits(self, way: str, *, folder: bool, anchors: bool) -> bool:
+        """Return whether it is about just this file or folder. What is below a folder is asked for by itself."""
+        if self.on == ("files" if folder else "folders") or (self.form.endswith("/") and not folder):
+            return False
+        form, name = self.form.rstrip("/"), way.rpartition("/")[2]
+        if "/" not in form:
+            return bool(_names(form, any_case=self.takes).fullmatch(name))
+        if not anchors:  # grep compares only names. In doubt it finds something
+            return self.takes and passes(way, [form])
+        if not self.takes and ".." in form.split("/"):  # this depends on how the path was written
+            return False
+        return bool(_names(form.removeprefix("/"), any_case=self.takes).fullmatch(way))
 
 
 @dataclass(frozen=True)
@@ -37,10 +65,12 @@ class Search:
     files: list[str]  # where it looks, and what it reads its patterns from
     deep: bool  # whether it goes through folders
     names: bool  # whether it only says which files
-    wanted: list[str]  # patterns of file names, if only such files count
-    left_out: list[str]  # patterns of names and folders it leaves alone
+    rules: list[Rule]  # the last one that fits decides
+    kinds: list[str]  # patterns of file names, if only such files count, whatever the rules say
     lines: list[re.Pattern[str]] | None  # what it looks for, or None if that cannot be read
     inverts: bool  # whether it passes on the other lines
+    hides: bool = False  # whether it goes past hidden files, as rg does
+    anchors: bool = False  # whether a pattern with a slash begins at the folder the command runs in, as with rg
 
     @classmethod
     def read(cls, name: str, args: Sequence[str]) -> Search:
@@ -52,7 +82,10 @@ class Search:
         by_name = name in {"ag", "ack"} and "g" in said  # it looks for names of files, and that is their pattern
         if not patterns and not by_name and not said & {"f", "file", "files"} and rest:
             patterns, rest = [shell.plain(rest[0])], rest[1:]
-        globs = [*([] if by_name else values.get("g", [])), *values.get("glob", []), *values.get("iglob", [])]
+        if name == "rg":  # there these count as if they came last
+            found.sort(key=lambda each: each[0] == "iglob")
+        rules = [rule for option, value in found if not (by_name and option == "g")
+                 for rule in _rules(option, shell.plain(value), braces=name == "rg")]
         # With --type-add a kind can mean any files.
         kinds = [*values.get("t", []), *values.get("type", [])] if name == "rg" and "type-add" not in said else []
         return cls(
@@ -60,16 +93,35 @@ class Search:
             name in _ALWAYS_DEEP or bool(said & {"r", "R", "recursive", "dereference-recursive"}) or (
                 "recurse" in {*values.get("d", []), *values.get("directories", [])}),
             by_name or bool(said & _NAMES) or ("L" in said and name != "rg"),  # there it means: follow links
-            spread([*values.get("include", []), *(text for text in globs if not text.startswith("!")),
-                    *(f"*.{kind}" for kind in kinds if kind not in _TEXTS)]),
-            spread([*(text[1:] for text in globs if text.startswith("!")), *(
-                value for option in ("exclude", "exclude-dir", "ignore", "ignore-dir", "ignore-directory")
-                for value in values.get(option, []))]),
-            _expressions(name, said, patterns), bool(said & {"v", "invert-match"}))
+            rules, [f"*.{kind}" for kind in kinds] if not _TEXTS & set(kinds) else [],
+            _expressions(name, said, patterns), bool(said & {"v", "invert-match"}),
+            name in {"rg", "ag"} and not said & {".", "hidden", "u", "unrestricted"}
+            and "RIPGREP_CONFIG_PATH" not in os.environ,
+            name == "rg")
 
-    def finds(self, file: str) -> bool:
-        """Return whether it looks into a file, given its path from the folder where the search begins."""
-        return passes(file, self.wanted) and not any(leaves_out(form, file) for form in self.left_out)
+    @property
+    def wanted(self) -> list[str]:
+        return [*(rule.form for rule in self.rules if rule.takes), *self.kinds]
+
+    def finds(self, file: str, start: str = "") -> bool:
+        """Return whether it looks into a file, given its path from the folder where the search begins.
+
+        `start` is the way to that folder from the one the command runs in. The search goes down from there, and does
+        not ask about the start itself.
+        """
+        way, names = "" if start == "." else start, file.split("/")
+        for count, name in enumerate(names, 1):
+            way, folder = f"{way}/{name}" if way else name, count < len(names)
+            takes = next((rule.takes for rule in reversed(self.rules)
+                          if rule.fits(way, folder=folder, anchors=self.anchors)), None)
+            if takes is None and self.hides and name.startswith("."):
+                return False
+            if takes is None and not folder:
+                about = [rule.takes for rule in self.rules if rule.on != "folders"]
+                return passes(file, self.kinds) and not (any(about) if self.anchors else about and about[0])
+            if takes is False:
+                return False
+        return True
 
     def passes_on(self, line: str) -> bool:
         """Return whether a line of its input can come out again."""
@@ -115,12 +167,21 @@ def passes(file: str, wanted: Sequence[str]) -> bool:
         "**/" in form and fnmatch.fnmatch(file, form.replace("**/", "").lstrip("/"))) for form in wanted)
 
 
-def leaves_out(form: str, file: str) -> bool:
-    """Return whether a pattern names a file, or a folder it is in."""
-    form = re.sub(r"(?:/\*\*?)?/*$", "", form.removeprefix("./").removeprefix("**/")).lstrip("/")
-    parts = file.removeprefix("./").split("/")
-    return any(fnmatch.fnmatch("/".join(parts[:count]) if "/" in form else parts[count - 1], form)
-               for count in range(1, len(parts) + 1))
+def _rules(option: str, value: str, *, braces: bool) -> Iterator[Rule]:
+    """Read an option. For grep, braces that the shell has left alone are letters like others."""
+    if option in {"g", "glob", "iglob", "include"} and value:
+        takes = option == "include" or not value.startswith("!")
+        value = value if takes else value[1:]
+        for form in spread([value]) if takes or braces else [value]:
+            yield Rule(form, takes, "files" if option == "include" else "all")
+    elif option in _LEAVES_OUT:
+        yield Rule(value, takes=False, on=_LEAVES_OUT[option])
+
+
+@functools.lru_cache(maxsize=512)
+def _names(form: str, *, any_case: bool) -> re.Pattern[str]:
+    found = shell.deep_pattern(form, hidden=True)
+    return re.compile(found.pattern, found.flags | re.IGNORECASE) if any_case else found
 
 
 def not_pruned(tests: Sequence[str], reaches: Callable[[str, str, int], bool]) -> Callable[[str, str, int], bool]:
@@ -245,10 +306,31 @@ def _sort_path(word: str, here: list[str], top: list[str]) -> None:
         here.append(word)
 
 
-def left_out(args: Sequence[str]) -> list[str]:
-    """Return the paths that git leaves alone: `:!folder` and `:(exclude)folder`."""
-    return [match[1] for match in (re.fullmatch(r":(?:[!^]|\([^)]*exclude[^)]*\))/?(.+)", shell.plain(word))
-                                   for word in args) if match]
+class LeftOut(NamedTuple):
+    """A path that git leaves alone: `:!folder` or `:(exclude)folder`."""
+
+    form: str
+    magic: frozenset[str]
+
+    def has(self, file: str, folder: str) -> bool:
+        """Return whether a file is left alone. Both are paths from the top, the folder is where git runs."""
+        if "top" in self.magic and (self.form.startswith("./") or (folder and glob.has_magic(self.form))):
+            return False  # git does something else with these
+        whole = os.path.normpath(self.form if "top" in self.magic else f"{folder}/{self.form}" if folder else self.form)
+        if not glob.has_magic(self.form) or "literal" in self.magic:
+            return whole in {".", file} or file.startswith(f"{whole}/")
+        # With a sign such as * the whole path has to fit. There a * stands for a / as well.
+        return bool(_names(whole, any_case=False).fullmatch(file)) if "glob" in self.magic else (
+            fnmatch.fnmatchcase(file, whole))
+
+
+def left_out(args: Sequence[str]) -> list[LeftOut]:
+    found = []
+    for word in args:
+        if match := re.fullmatch(r":(?:([!^/]+):?|\(([^)]*)\))(.+)", shell.plain(word)):
+            magic = {_MAGIC[sign] for sign in match[1] or ""} | {*(match[2] or "").split(",")}
+            found += [LeftOut(match[3], frozenset(magic))] if "exclude" in magic else []
+    return found
 
 
 # -- code -----------------------------------------------------------------------------------------------------------

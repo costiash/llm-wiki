@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from conftest import SOURCE, YEAST, page
+from conftest import DONE, SOURCE, YEAST, page
 from test_crash import Snapshot, content, every_step
 
 from llm_wiki import ops, state, tx
@@ -31,7 +31,7 @@ def crash_just_before_the_commit_is_final(wiki: Wiki, changes: tx.Changes) -> No
         try:
             Path.unlink = die  # type: ignore[method-assign]
             with tx.writing(wiki.vault) as writer:
-                writer.apply(changes)
+                writer.apply(changes, DONE)
         finally:
             os._exit(1)
     assert os.WIFSIGNALED(os.waitpid(child, 0)[1])
@@ -196,7 +196,7 @@ def test_a_page_deleted_while_a_commit_refuses_stays_deleted(wiki: Wiki, monkeyp
 
     monkeypatch.setattr(tx, "_prepare", delete_after_the_copies)
     with tx.writing(wiki.vault) as writer, pytest.raises(RefusedError, match="edited just now"):
-        writer.apply({live: half(live)})
+        writer.apply({live: half(live)}, DONE)
     assert not live.exists()
 
 
@@ -212,7 +212,7 @@ def test_a_page_deleted_just_before_the_copies_are_made_is_refused_too(
 
     monkeypatch.setattr(tx, "_prepare", delete_before_the_copies)
     with tx.writing(wiki.vault) as writer, pytest.raises(RefusedError, match="edited just now"):
-        writer.apply({live: half(live)})
+        writer.apply({live: half(live)}, DONE)
     assert not live.exists()
     assert tx.recover(wiki.vault) == []
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 from dataclasses import dataclass
 
-from llm_wiki import ops, pages, protocol, queue, signoff, state, tx
+from llm_wiki import custody, ops, pages, protocol, queue, signoff, state, tx
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.log import one_line
 from llm_wiki.state import Operation, Wiki
@@ -42,12 +42,14 @@ def drop(wiki: Wiki, queued: str, reason: str) -> str | None:
         raise RefusedError("say why, with --reason; the log of dropped answers keeps it")
     with tx.writing(vault) as writer:
         changes, ended = queue.dropping(wiki, queued, reason), None
+        step = custody.step("queue", queued, "dropped", wiki.now(), reason=reason)
         with contextlib.suppress(WikiError):  # a damaged lock is a matter for `op abandon`
             current = state.holder(vault)
             operation = state.load_operation(vault, current.id) if current and current.kind == "file" else None
             if current and operation and operation.queued == queued:
-                changes |= ops.closing(wiki, current, protocol.ABANDONED, {
-                    "reason": f"dropped: {reason}", **ops.about(operation)})
+                end, step = ops.closing(wiki, current, protocol.ABANDONED, {
+                    "reason": f"dropped: {reason}", **ops.about(wiki, operation)})
+                changes |= end
                 ended = current.id
-        writer.apply(changes)
+        writer.apply(changes, step)
         return ended
