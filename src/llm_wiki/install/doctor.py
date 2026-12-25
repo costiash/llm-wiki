@@ -7,7 +7,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
@@ -120,10 +120,22 @@ def _written_settings(wiki: Wiki) -> Iterator[Finding]:
                                "tool do not have yet")
 
 
-def _rules(wiki: Wiki) -> Iterator[Finding]:
+def unguarded(wiki: Wiki) -> list[str]:
+    """Return why a session that the tool starts here would run without the guard."""
+    try:
+        found = [*_rules(wiki, ("vault",)), *_guard(wiki)]
+        if _json(wiki.vault.settings).get("disableAllHooks"):  # the only settings that such a session reads
+            found.append(Finding(PROBLEM, f"{wiki.vault.settings} switches off all hooks"))
+    except (WikiError, OSError, subprocess.TimeoutExpired) as error:
+        return [status.describe(error)]
+    return [finding.text for finding in found if finding.level == PROBLEM]
+
+
+def _rules(wiki: Wiki, sides: Collection[str] = ("vault", "project")) -> Iterator[Finding]:
     """Check what the settings files must hold. A session does not say that it skipped a broken one."""
     root = wiki.vault.root
-    for side, folder in (("vault", root), ("project", root.parent)):
+    for side in sides:
+        folder = root if side == "vault" else root.parent
         path, wanted = folder / files.SETTINGS, _record(wiki)["deny"].get(side)
         if not wanted or (side == "project" and not path.exists()):  # said by _project_side
             continue
@@ -309,12 +321,12 @@ def _sandbox(wiki: Wiki) -> Iterator[Finding]:
 
 
 def _agents(wiki: Wiki) -> Iterator[Finding]:
-    """Claude Code finds a verifier by the name in its file, and says nothing about a file it cannot read."""
+    """Claude Code finds an agent by the name in its file, and says nothing about a file it cannot read."""
     folder = wiki.vault.root / ".claude" / "agents"
-    broken = [name for name in rules.VERIFIERS
+    broken = [name for name in (*rules.VERIFIERS, "lint-body-sweep")
               if not _is_agent(name, state.read_bytes(folder / f"{name}.md") or b"")]
     if broken:
-        yield Finding(PROBLEM, f"Claude Code cannot start these verifiers: {', '.join(broken)}. The head of their file "
+        yield Finding(PROBLEM, f"Claude Code cannot start these agents: {', '.join(broken)}. The head of their file "
                                "in .claude/agents/ is damaged or the file is missing")
 
 

@@ -30,8 +30,16 @@ class Begun:
     text_size: int
 
 
-def begin(wiki: Wiki, item: str) -> Begun:
-    """Open an ingest of one source from the ledger, named by its path or its id."""
+@dataclass(frozen=True)
+class _Ready:
+    source: Source
+    data: bytes
+    older: str | None
+    newer: str | None
+
+
+def look(wiki: Wiki, item: str) -> _Ready:
+    """Return what an ingest of this source starts from. Refuse if it cannot begin."""
     vault = wiki.vault
     rows = sources.load(vault)
     source = _find(vault, rows, item)
@@ -44,11 +52,18 @@ def begin(wiki: Wiki, item: str) -> Begun:
     if older and (why := rules.unusable(older, live[older])):
         raise RefusedError(f"[[{older}]], the page of the older version, {why}. The tool has to mark it, so a person "
                            "repairs it first")
-    document = readers.read(source.kind, content(vault, source), Origin(
+    return _Ready(source, content(vault, source), older, newer)
+
+
+def begin(wiki: Wiki, item: str) -> Begun:
+    """Open an ingest of one source from the ledger, named by its path or its id."""
+    ready = look(wiki, item)
+    source = ready.source
+    document = readers.read(source.kind, ready.data, Origin(
         Path(source.path).name, source.origin if "://" in source.origin else None, source.charset,
         int(source.added[:4])))
     operation = ops.begin(
-        wiki, "ingest", source.title, source=source.id, supersedes=older, newer=newer,
+        wiki, "ingest", source.title, source=source.id, supersedes=ready.older, newer=ready.newer,
         files={
             SOURCE_TEXT: document.text.encode("utf-8", "replace"),
             f"staging/{rules.DISPOSITIONS}": _no_choices(),

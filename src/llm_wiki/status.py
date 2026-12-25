@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 
-from llm_wiki import pages, signoff, sources, state, tx
+from llm_wiki import ops, pages, signoff, sources, state, tx
+from llm_wiki.batch import record
 from llm_wiki.errors import WikiError
 from llm_wiki.log import one_line
 from llm_wiki.paths import Vault
+from llm_wiki.protocol import BATCH, OPERATION
+from llm_wiki.session import read_signs
 from llm_wiki.state import Wiki
 
 SHOWN = 10  # names in one line; the text goes into Claude's context, which has a limit
@@ -21,7 +25,7 @@ NEW = "Files in raw/ that were never added"
 def text(wiki: Wiki) -> str:
     """Return a few lines for a person, and for Claude at the start of a session."""
     lines = _or_damage(lambda _: [f'Wiki "{one_line(wiki.config.name)}": {_counts(wiki)}.'], wiki)
-    parts = (_broken, _waiting, last_lint, _queued, _baseline, _checkpoint, _open_work, _changed_pages,
+    parts = (_broken, _waiting, last_lint, _queued, _baseline, _checkpoint, _open_work, _open_operation, _changed_pages,
              _changed_sources)
     for part in parts:
         lines += [line for line in _or_damage(part, wiki) if line not in lines]  # one file can stop two parts
@@ -91,19 +95,42 @@ def _baseline(wiki: Wiki) -> list[str]:
 def _checkpoint(wiki: Wiki) -> list[str]:
     if not signoff.checkpoint_due(wiki):
         return []
-    count = signoff.ingests_since_checkpoint(wiki.vault)
+    count, _ = signoff.ingests_since_checkpoint(wiki.vault)
     return [(f"Checkpoint due: {count} sources were ingested since a person last looked whether the pages give away "
             "the focus question. `llm-wiki checkpoint --affirmed yes`, or `no`.")]
 
 
 def _open_work(wiki: Wiki) -> list[str]:
     lines = []
+    batch, runs = record.look(wiki.vault)
+    if runs:
+        lines.append("A batch is running: `llm-wiki batch status`.")
+    elif batch and not BATCH.is_end(batch.state):
+        lines.append("A batch was cut off. The next `llm-wiki batch run` cleans up and goes on.")
     if current := state.holder(wiki.vault):
         lines.append(f"In progress: {current}.")
     if tx.unfinished(wiki.vault):
         lines.append("A write is not finished: it is still running, or it was cut off. If it was cut off, the next "
                      "command that writes undoes it.")
     return lines
+
+
+def _open_operation(wiki: Wiki) -> list[str]:
+    lines = []
+    if current := state.holder(wiki.vault):
+        operation = state.load_operation(wiki.vault, current.id)
+        meaning = OPERATION.states[ops.state_of(wiki.vault, operation)].meaning
+        lines.append(f"  That operation: {meaning}; last change {_ago(wiki.vault.staging(current.id))}.")
+        lines += [f"  {line}." for line in read_signs(wiki.vault.signs(current.id))]
+    return lines
+
+
+def _ago(folder: Path) -> str:
+    """Return how long ago something in a folder changed."""
+    last = max(path.lstat().st_mtime for path in (folder, *folder.rglob("*")))
+    minutes = max(0, int(time.time() - last) // 60)
+    return "less than a minute ago" if not minutes else (
+        f"{minutes} minute{'s' * (minutes != 1)} ago" if minutes < 120 else f"{minutes // 60} hours ago")
 
 
 def _changed_pages(wiki: Wiki) -> list[str]:

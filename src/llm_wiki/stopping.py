@@ -7,7 +7,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-_held = False
+_held = 0  # how many of these blocks are open, one inside the other
 _waiting: BaseException | None = None
 
 
@@ -56,11 +56,13 @@ def held() -> Iterator[None]:
     if threading.current_thread() is not threading.main_thread():
         yield  # signals never reach other threads
         return
-    _held = True
+    _held += 1
+    error = None
     try:
         yield
     finally:
-        _held = False
-        error, _waiting = _waiting, None
+        _held -= 1
+        if not _held:
+            error, _waiting = _waiting, None
     if error:
         raise error

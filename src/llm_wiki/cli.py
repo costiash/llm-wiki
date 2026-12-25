@@ -19,6 +19,7 @@ from llm_wiki import (
     ingest,
     ops,
     pages,
+    protocol,
     rules,
     signoff,
     sources,
@@ -28,8 +29,10 @@ from llm_wiki import (
     tx,
     verify,
 )
+from llm_wiki.batch import driver, record, view
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.install import doctor, init
+from llm_wiki.lint import apply, detect, findings, guidance, passes
 from llm_wiki.log import one_line
 from llm_wiki.paths import find_vault, own_vault
 
@@ -213,6 +216,87 @@ def _checkpoint(options: argparse.Namespace) -> None:
     print("recorded")
 
 
+def _lint_begin(_: argparse.Namespace) -> None:
+    wiki = _wiki()
+    operation, this = passes.begin(wiki)
+    staging = wiki.vault.staging(operation.id).relative_to(wiki.vault.root)
+    print(f"operation: {operation.id}\nstaging: {staging}/\ntoday: {operation.started[:10]}")
+    print(_reading(this, staging) if this.parts else "to read: nothing; no page changed since the last pass")
+
+
+def _reading(this: findings.Pass, staging: Path) -> str:
+    """Name the parts of the wiki that somebody has to read, and where each reader writes what they found."""
+    return "\n".join([f"to read, {this.why}:", *(
+        f"  {staging.parent / passes.part_file(number)} ({len(part)} page{'s' * (len(part) != 1)}); the reader writes "
+        f"{staging / detect.sweep_file(number)}" for number, part in enumerate(this.parts, 1)
+        if number not in this.read)])
+
+
+def _lint_detect(options: argparse.Namespace) -> None:
+    wiki = _wiki()
+    this = passes.look(wiki, options.op)
+    print(findings.show(this.findings))
+    if len(this.read) < len(this.parts):
+        print(f"\nStill {_reading(this, wiki.vault.staging(options.op).relative_to(wiki.vault.root))}")
+
+
+def _lint_apply(options: argparse.Namespace) -> None:
+    wiki, op, partial = _wiki(), options.op, options.accept_partial
+    if (options.to or options.delete) and not options.approved:
+        raise WikiError("--to and --delete say how to do what a person approved, so they go with --approved")
+    if bool(options.fine) != bool(options.reason):
+        raise WikiError("--fine and --reason go together")
+    if options.approved:
+        said = apply.approved(wiki, op, options.approved, apply.Choice(options.to, options.delete or (), partial))
+    elif options.rejected or options.rejected_for_good:
+        said = apply.rejected(wiki, op, options.rejected or options.rejected_for_good, for_good=not options.rejected)
+    elif options.refresh:
+        said = apply.refresh(wiki, op, options.refresh)
+    elif options.repaired:
+        said = [apply.repaired(wiki, op, options.repaired, accept_partial=partial)]
+    elif options.fine:
+        said = apply.fine(wiki, op, options.fine, options.reason)
+    else:
+        said = apply.automatic(wiki, op)
+    print("\n".join(said) or "nothing to repair without asking")
+
+
+def _lint_guidance(options: argparse.Namespace) -> None:
+    count = guidance.add(_wiki(), options.op, options.file)
+    print(f"added {count} line{'s' * (count != 1)} to guidance/{options.file.removeprefix('guidance/')}")
+
+
+def _lint_finish(options: argparse.Namespace) -> None:
+    print("\n".join(passes.finish(_wiki(), options.op)))
+
+
+def _choice(options: argparse.Namespace) -> record.Choice:
+    return record.Choice(options.near_focus, options.over_balance, options.retry_failed)
+
+
+def _batch_run(options: argparse.Namespace) -> int | None:
+    wiki, choice = _wiki(), _choice(options)
+    if options.detach:
+        driver.clean_up(wiki, print)
+        record.plan(wiki, choice)  # what it refuses is said here, and not in a file
+        print(f"batch: {view.detach(wiki, view.arguments(choice))}\n`batch status` shows how it goes")
+        return None
+    done = driver.run(wiki, choice, lambda text: print(text, flush=True), options.name)
+    return None if done.state == protocol.FINISHED else RefusedError.exit_code
+
+
+def _batch_status(options: argparse.Namespace) -> int:
+    wiki = _wiki()
+    runs = view.wait(wiki.vault, options.wait)
+    print(view.show(wiki))
+    return view.STILL_RUNNING if runs else 0
+
+
+def _batch_stop(_: argparse.Namespace) -> None:
+    view.ask_to_stop(_wiki().vault)
+    print("the batch stops now; its source without a page waits for the next one")
+
+
 def _guard(_: argparse.Namespace) -> int:
     """Answer Claude Code's hook. Exit code 2 refuses the call, so no failure here can let one through."""
     try:
@@ -231,19 +315,70 @@ class _Parser(argparse.ArgumentParser):
         super().__init__(**{"allow_abbrev": False, **options})
 
 
-def _operations(op: argparse.ArgumentParser) -> None:
-    steps = op.add_subparsers(dest="step", required=True, metavar="<step>")
+_Run = Callable[[argparse.Namespace], "int | None"]
 
-    def step(name: str, run: Callable[[argparse.Namespace], int | None], text: str) -> argparse.ArgumentParser:
-        added = steps.add_parser(name, help=text, description=text)
+
+class _Steps:
+    """The commands below `op` and below `lint`."""
+
+    def __init__(self, parser: argparse.ArgumentParser) -> None:
+        self.parsers = parser.add_subparsers(dest="step", required=True, metavar="<step>")
+
+    def step(self, name: str, run: _Run, text: str) -> argparse.ArgumentParser:
+        added = self.parsers.add_parser(name, help=text, description=text)
         added.set_defaults(run=run)
         return added
 
-    def on(name: str, run: Callable[[argparse.Namespace], int | None], text: str) -> argparse.ArgumentParser:
-        added = step(name, run, text)
-        added.add_argument("--op", required=True, metavar="<id>", help="the operation, as `op begin` named it")
+    def on(self, name: str, run: _Run, text: str) -> argparse.ArgumentParser:
+        """Add a step of an operation that is open."""
+        added = self.step(name, run, text)
+        added.add_argument("--op", required=True, metavar="<id>", help="the operation, as `begin` named it")
         return added
 
+
+def _lint(parser: argparse.ArgumentParser) -> None:
+    steps = _Steps(parser)
+    steps.step("begin", _lint_begin, "start a lint pass")
+    steps.on("detect", _lint_detect, "look for what is wrong, and list it")
+    settle = steps.on("apply", _lint_apply, "repair what needs nobody's word; with an option, settle these items")
+    how = settle.add_mutually_exclusive_group()
+    for option, text in {"--approved": "a person said yes to these", "--rejected": "a person said no to these",
+                         "--rejected-for-good": "a person said no, and does not want to hear of it again",
+                         "--refresh": "a person wants these questions answered anew",
+                         "--fine": "you looked at these, and nothing is wrong"}.items():
+        how.add_argument(option, nargs="+", type=int, metavar="<item>", help=text)
+    how.add_argument("--repaired", type=int, metavar="<item>", help="the drafts in staging repair this one")
+    settle.add_argument("--reason", metavar="<text>", help="why nothing is wrong")
+    settle.add_argument("--to", metavar="<page or tag>", help="what takes the place of what goes")
+    settle.add_argument("--delete", nargs="+", metavar="<page>", help="which of several answers go")
+    settle.add_argument("--accept-partial", action="store_true",
+                        help="a person has seen the gaps the citation check found, and agrees")
+    steps.on("guidance", _lint_guidance, "add the new lines of a draft to a file in guidance/").add_argument(
+        "file", metavar="<file>")
+    steps.on("finish", _lint_finish, "write down what the pass came to, and end it")
+
+
+def _batch(parser: argparse.ArgumentParser) -> None:
+    steps = _Steps(parser)
+    begin = steps.step("run", _batch_run, "ingest every source without a page, each in a Claude session of its own")
+    begin.add_argument("--detach", action="store_true", help="go on without this terminal")
+    begin.add_argument("--name", default="", help=argparse.SUPPRESS)  # by which --detach knows its batch again
+    begin.add_argument("--near-focus", nargs="*", metavar="<id>",
+                       help="which of the sources are about the focus question; a person says so")
+    begin.add_argument("--over-balance", action="store_true",
+                       help="a person agrees that more than half of the sources are about the focus question")
+    begin.add_argument("--retry-failed", action="store_true",
+                       help=f"a person wants another try for sources that failed {record.MAX_FAILURES} times")
+    show = steps.step("status", _batch_status, f"show the batch, and which sources wait; exits "
+                                               f"{view.STILL_RUNNING} while it runs")
+    show.add_argument("--wait", type=float, default=0, metavar="<seconds>",
+                      help="wait for the end first, but not longer than this")
+    steps.step("stop", _batch_stop, "end the batch that runs")
+
+
+def _operations(op: argparse.ArgumentParser) -> None:
+    all_steps = _Steps(op)
+    steps, step, on = all_steps.parsers, all_steps.step, all_steps.on
     begin = steps.add_parser("begin", help="start an operation", description="start an operation")
     kinds = begin.add_subparsers(dest="kind", required=True, metavar="<kind>")
     new = kinds.add_parser("ingest", help="turn a source into pages", description="turn a source into pages")
@@ -293,6 +428,10 @@ def _parser() -> argparse.ArgumentParser:
     command("recover", _recover, "undo a write that a crash left unfinished")
     text = "the steps of an ingest, and of filing an answer"
     _operations(commands.add_parser("op", help=text, description=text))
+    text = "the steps of a lint pass, which finds and repairs what went wrong over time"
+    _lint(commands.add_parser("lint", help=text, description=text))
+    text = "ingest many sources, one after the other"
+    _batch(commands.add_parser("batch", help=text, description=text))
     text = "sign off the sources, so that answers can be filed"
     baseline = commands.add_parser("baseline", help=text, description=text)
     declare = baseline.add_subparsers(dest="step", required=True, metavar="declare").add_parser("declare", help=text)

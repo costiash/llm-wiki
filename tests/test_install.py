@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -32,8 +33,9 @@ from llm_wiki.state import Wiki
 
 VAULT_FILES = {
     ".claude/agents/citation-verifier.md", ".claude/agents/coverage-verifier.md",
-    ".claude/agents/neutrality-auditor.md", ".claude/rules/citation-rubric.md", ".claude/rules/neutrality.md",
-    ".claude/settings.json", ".claude/skills/wiki-ingest/SKILL.md", ".claude/skills/wiki-query/SKILL.md",
+    ".claude/agents/lint-body-sweep.md", ".claude/agents/neutrality-auditor.md", ".claude/rules/citation-rubric.md",
+    ".claude/rules/neutrality.md", ".claude/settings.json", ".claude/skills/wiki-batch-ingest/SKILL.md",
+    ".claude/skills/wiki-ingest/SKILL.md", ".claude/skills/wiki-lint/SKILL.md", ".claude/skills/wiki-query/SKILL.md",
     ".gitattributes", ".gitignore", ".llm-wiki/bin/llm-wiki", ".llm-wiki/installed.json", ".llm-wiki/llm-wiki.pyz",
     ".obsidian/app.json", ".obsidian/core-plugins.json", ".obsidian/graph.default.json", ".obsidian/graph.json",
     "CHARTER.md", "CLAUDE.md", "guidance/ingest.md", "guidance/query.md", "guidance/selection.md", "llm-wiki.yaml",
@@ -292,9 +294,32 @@ def test_every_file_is_filled_in_and_parses(installed: Wiki) -> None:
 def test_the_instructions_name_only_what_exists(installed: Wiki) -> None:
     root = installed.vault.root
     text = "\n".join(path.read_text() for path in [*root.rglob("*.md"), *(root.parent / ".claude").rglob("*.md")])
-    for later in ("/wiki-lint", "/wiki-batch", "/wiki-file", "lint begin", "ask start", "queue ", "llm-wiki batch"):
+    for later in ("/wiki-file", "/wiki-audit", "ask start", "queue "):
         assert later not in text, later
     assert len((root / "CLAUDE.md").read_text().splitlines()) < 200
+    named = set(re.findall(r"`(/wiki-[a-z-]+)", text))
+    assert named == {f"/{path.parent.name}" for path in root.glob(".claude/skills/*/SKILL.md")}
+
+
+def test_every_command_in_the_skills_is_one(installed: Wiki, capsys: pytest.CaptureFixture[str]) -> None:
+    """Read each command as the tool does. A skill with a wrong option would only fail in the middle of the work."""
+    seen = set()
+    commands = r"(?:\.llm-wiki/bin/llm-wiki |`)((?:op|lint|batch|add|checkpoint)\b[^`\n]*)"
+    for path in installed.vault.root.glob(".claude/skills/*/SKILL.md"):
+        for found in re.findall(commands, path.read_text().split("\n---\n", 1)[1]):
+            line = re.sub(r"\s*<<'QUESTION'|…|\.$", "", found)
+            words = shlex.split(re.sub(r"<[^<>]*>", "7", line))
+            if len(words) < 2:
+                continue  # only the name of a command
+            try:  # two words are only the name of a command, so it is enough that there is help for it
+                cli._parser().parse_args([*words, *(["--help"] if len(words) == 2 else [])])  # noqa: SLF001
+            except SystemExit as error:
+                if error.code == 0:
+                    continue
+                pytest.fail(f"{path.parent.name}: {found}: {capsys.readouterr().err}")
+            finally:
+                seen.add(" ".join(words[:2]))
+    assert {"op commit", "lint begin", "lint apply", "lint guidance", "batch run", "batch status"} <= seen
 
 
 def test_the_conventions_agree_with_the_checks() -> None:
@@ -571,7 +596,8 @@ def test_a_session_start_always_says_something(installed: Wiki) -> None:
     vault.op_lock.write_text(r'{"id": "\ud800", "kind": "ingest", "subject": "x", "started": "x"}')
     vault.ops_ledger.write_text("[" * 200_000)
     damaged = run(installed, "status", "--session")
-    assert (damaged.returncode, damaged.stderr, damaged.stdout.count("Damaged: ")) == (0, "", 3)
+    assert (damaged.returncode, damaged.stderr, damaged.stdout.count("Damaged: ")) == (0, "", 4)
+    assert "is missing or damaged; abandon operation" in damaged.stdout
     assert "operation \\ud800" in damaged.stdout
     vault.config.unlink()
     os.mkfifo(vault.config)
@@ -949,7 +975,7 @@ def test_what_the_settings_of_the_wiki_hold(installed: Wiki) -> None:
     assert set(settings["permissions"]["deny"]) == {"WebFetch", "WebSearch", *(f"Edit(/{path})" for path in (
         "raw/**", "wiki/**", ".claude/**", ".llm-wiki/**", "CLAUDE.md", ".gitignore", ".gitattributes",
         ".work/ops/*/*.*", ".work/ops/*/figures/**", ".work/ops/*/verdicts/**", ".work/ops/*/earlier/**",
-        ".work/asks/**"))}
+        ".work/asks/**", ".work/batch/**"))}
     (group,) = settings["hooks"]["PreToolUse"]
     assert set(group["matcher"].split("|")) == {"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "Monitor"}
     (hook,) = group["hooks"]
@@ -990,7 +1016,7 @@ def test_doctor_finds_the_guard_among_other_hooks(
 def test_a_verifier_whose_file_is_damaged(installed: Wiki) -> None:
     path = installed.vault.root / ".claude" / "agents" / "neutrality-auditor.md"
     path.write_text(path.read_text().replace("name: neutrality-auditor", "name: neutrality: auditor: 2"))
-    assert any("cannot start these verifiers: neutrality-auditor" in text for text in levels(installed, doctor.PROBLEM))
+    assert any("cannot start these agents: neutrality-auditor" in text for text in levels(installed, doctor.PROBLEM))
 
 
 # Whether Claude Code loads an agent with this description. Measured with 2.1.358.
@@ -1041,7 +1067,7 @@ def test_a_verifier_file_is_read_like_claude_code_reads_it(
 ) -> None:
     path = installed.vault.root / ".claude" / "agents" / "coverage-verifier.md"
     path.write_bytes(change(path.read_text()).encode() + b"\xff")
-    found = [text for text in levels(installed, doctor.PROBLEM) if "cannot start these verifiers" in text]
+    found = [text for text in levels(installed, doctor.PROBLEM) if "cannot start these agents" in text]
     assert (not found) == starts
 
 
@@ -1120,7 +1146,7 @@ def test_paths_in_patterns(path: str, wanted: str) -> None:
 
 
 def test_a_backslash_in_the_exclude_list(tmp_path: Path) -> None:
-    excludes = child._settings(tmp_path / "a\\b" / "w")["claudeMdExcludes"]  # noqa: SLF001
+    excludes = child.settings(tmp_path / "a\\b" / "w")["claudeMdExcludes"]
     assert isinstance(excludes, list)
     assert {f"{tmp_path}/a*b/CLAUDE.md", f"{tmp_path}/a/b/CLAUDE.md"} <= set(excludes)
 

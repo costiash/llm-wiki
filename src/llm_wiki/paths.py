@@ -100,8 +100,20 @@ class Vault:
         return self.state / "baseline.json"
 
     @property
+    def guidance_ledger(self) -> Path:
+        return self.state / "guidance.json"
+
+    @property
     def queue(self) -> Path:
         return self.state / "queue"
+
+    @property
+    def batch(self) -> Path:
+        return self.root / ".work" / "batch"
+
+    def signs(self, op_id: str) -> Path:
+        """Return the file that says how the verifiers of an operation are, while a command waits for them."""
+        return self.staging(op_id).parent / "signs.json"
 
     @property
     def transactions(self) -> Path:

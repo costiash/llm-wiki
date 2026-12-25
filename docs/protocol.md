@@ -1,0 +1,121 @@
+# Who does what, who watches whom, and what happens when something breaks
+
+A wiki is worked on by several programs at once: a Claude session that writes drafts, the `llm-wiki` command that checks and commits them, Claude sessions that judge them, and the driver of a batch. Any of them can die, hang or answer late. This page is the agreement between them. The states below are the ones in `src/llm_wiki/protocol.py`; a test compares the two.
+
+## The rules
+
+1. **Write first, then act.** A state is on the disk before the step it stands for is made. After a crash the next command finds either the state before the step, or the step under way.
+2. **One place decides.** Whether a source is done is decided by one thing only: its page is live, and the ledger names it. Chat texts, exit codes and state files are hints.
+3. **Every wait has an end.** Whoever starts a program watches it, and stops it when it is lost or its time is over.
+4. **Whoever comes next cleans up.** Nothing has to be repaired by hand after a crash. No program of its own does the cleaning.
+5. **Silence is not failure.** A session that was lost gets another try. It never counts as a verdict about a draft or as the fault of a source, unless it happens again and again with the same source.
+
+## Who watches whom
+
+| Who | Is watched by | Sign of life | If it is lost |
+|---|---|---|---|
+| A verifier | `op verify`, `lint apply`, `doctor` | its output grows | stopped, and asked once more if there is time; then "no verdict", which is no failed round |
+| The author in a batch | the driver of the batch | its output grows, also every 30 seconds while it waits for a command | stopped, its operation abandoned, tried again after 1 and after 10 minutes, then the source counts as failed |
+| The driver of a batch | the system, which drops its lock when it ends | the lock | the next `batch run` stops what it left running, writes its log entry, and goes on |
+| An operation in a chat | the person; `status` shows it | - | it stays open with its drafts until a person uses `op abandon` |
+| A write | the next command that writes | - | undone, or finished if it was already committed |
+
+## When is a session lost?
+
+A fixed time limit is wrong in one of two ways: too short for a slow day, or too long for a dead process. So the tool uses a *phi accrual failure detector* (Hayashibara and others, 2004). It learns how far apart the signs of life of a session usually are, and turns the present silence into a number:
+
+    phi = -log10( the chance that a living session is quiet for so long )
+
+- **phi 1**: suspicious. `status` and `batch status` show the session as `silent`. Nothing else happens.
+- **phi 8**: lost. The chance to be wrong is one in 100 million, if silences are spread as usual. The session is stopped.
+
+Measured with real sessions (Claude Code 2.1.358): while one writes, a sign comes every 0.1 seconds, and the longest silence was 5 seconds. While it waits for a command, one comes every 30 seconds. On top of what was learned come fixed allowances, because Claude Code itself notices an answer that stalls after three to five minutes and asks again, and it should get the time for that:
+
+| State | Always fine | Smallest spread | Silent after about | Lost after about |
+|---|---|---|---|---|
+| starting, working | 200 s | 30 s | 4 minutes | 6 minutes |
+| in a tool | 300 s | 60 s | 6 to 7 minutes | 11 minutes |
+
+If a session says that it waits before it asks Claude again, that time is added. Time in which the watcher itself was held up, or the computer slept, counts for 5 seconds at most.
+
+There are also hard limits, which hold for a session that is alive but does not finish: `verify_minutes` and `ingest_minutes` in `llm-wiki.yaml`.
+
+A session that gave its result and does not end is stopped after 30 seconds, and its result counts.
+
+## How a session is found again
+
+Every session gets an id before it starts. The batch writes the id down first, and every program below the session has it in its environment (`LLM_WIKI_SESSIONS`), also when the session itself is gone. So three questions have an answer after any crash:
+
+- **What still runs?** Every program with this id in that variable. It is asked to end, and killed if it does not. A chat in which somebody looks at an old session does not have it, and stays.
+- **Whose operation is this?** An operation keeps the id of the session that began it. The clean-up abandons only operations of its own sessions, and never one that a person began, not even for the same source.
+- **Was the write done?** An interrupted write is undone first, then the batch looks whether the page is there.
+
+## When Claude cannot be reached
+
+What kind of trouble it was is decided in one place, also when a verifier had it, and only from what Claude Code itself says. The text of a source never decides it.
+
+| What happened | What the batch does |
+|---|---|
+| A usage limit is reached | stops, and says when it is lifted. Not the fault of the source |
+| No access: not signed in, no credit | stops. Not the fault of the source |
+| Connection or server trouble | tries again after 1 and after 10 minutes, then stops. Not the fault of the source. The next batches take this source last, in case it is what breaks the way there. Of several such sources, the one that was tried last waits longest |
+| A session breaks or falls silent without a reason | tries again after 1 and after 10 minutes, then the source counts as failed. If the same happens to the next source, the batch stops |
+| A person works in the wiki | stops, and leaves the work of that person alone. Not the fault of the source |
+| The source is too long for Claude, three failed rounds, time over, no page | the source counts as failed, the batch goes on. After two failures a person has to ask for another try |
+| Three failed rounds, and the last was about neutrality | the source counts as failed, and the batch pauses |
+
+## The states
+
+### A write
+
+| State | What it means | What can follow | After a crash |
+|---|---|---|---|
+| preparing | copies of the files before and after are being written; no page has changed | moving, undone | the copies are deleted |
+| moving | tx.json is there; the files are replaced one by one | done, undone | every file that was replaced is put back |
+| done | tx.json is deleted; that one step is the commit | (end) | nothing: it had ended |
+| undone | everything is as it was | (end) | nothing: it had ended |
+
+### An operation
+
+| State | What it means | What can follow | After a crash |
+|---|---|---|---|
+| open | the lock names it; drafts are being written | checked, committed, abandoned | it stays open with its drafts; a person ends it with `op abandon`, a batch does so itself |
+| checked | the code checks passed exactly these drafts | open, passed, abandoned | the same |
+| passed | the verifiers passed exactly these drafts as well | open, committed, abandoned | the same |
+| committed | the pages are live | (end) | nothing: it had ended |
+| abandoned | no page changed; the drafts stay until the next operation begins | (end) | nothing: it had ended |
+
+### A Claude session
+
+| State | What it means | What can follow | After a crash |
+|---|---|---|---|
+| starting | the process runs and has said nothing yet | working, in a tool, silent, answered, troubled, lost, too late, stopped | a verifier ends with the command that started it; the author in a batch is found by the id of its session, and stopped |
+| working | it reads, thinks or writes, and its output grows | in a tool, silent, answered, troubled, lost, too late, stopped | the same |
+| in a tool | it waits for a command or a helper it started | working, silent, answered, troubled, lost, too late, stopped | the same |
+| silent | it has been quiet for longer than usual; only shown | starting, working, in a tool, answered, troubled, lost, too late, stopped | the same |
+| answered | it ended in good order | (end) | nothing: it had ended |
+| troubled | it ended with an error: a limit, the sign-in, or trouble on the way to Claude | (end) | nothing: it had ended |
+| lost | it was quiet for so long that it counts as gone, and was stopped | (end) | nothing: it had ended |
+| too late | its time was over, and it was stopped | (end) | nothing: it had ended |
+| stopped | somebody asked the tool to end | (end) | nothing: it had ended |
+
+### A source in a batch
+
+| State | What it means | What can follow | After a crash |
+|---|---|---|---|
+| waiting | its turn has not come | running, written, given back | the next batch takes it |
+| running | a session was started for it, or is about to be; the id of the session is written down first | written, failed, retrying, given back | that session is stopped and its operation abandoned; if the page is there it counts as written, if not the next batch takes the source |
+| retrying | the session was lost, broke or could not reach Claude; after a pause it gets another one | running, written, given back | the next batch takes it, unless its page is there by now |
+| written | its page is live | (end) | nothing: it had ended |
+| failed | its session ended without a page; after the second time a person has to ask for another try | (end) | nothing: it had ended |
+| given back | it could not be tried, or the batch ended first; that is no failure, and the next one takes it | (end) | nothing: it had ended |
+
+### A batch
+
+| State | What it means | What can follow | After a crash |
+|---|---|---|---|
+| running | its driver holds the lock of the batch, and the system drops that lock when the driver ends | finished, paused, stopped, cut off | the next `batch run` cleans up, writes the log entry of this one, and goes on with what is left |
+| finished | every source had its turn | (end) | nothing: it had ended |
+| paused | a page kept drifting from its source; what taught it that has to be repaired first | (end) | nothing: it had ended |
+| stopped | a limit was reached, Claude could not be reached, or somebody ended it | (end) | nothing: it had ended |
+| cut off | its driver died; the next one wrote this down | (end) | nothing: it had ended |

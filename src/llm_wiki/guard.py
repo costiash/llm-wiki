@@ -21,7 +21,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from llm_wiki import code, programs, shell
+from llm_wiki import code, log, programs, shell
+from llm_wiki.errors import WikiError
+from llm_wiki.lint import findings
 from llm_wiki.paths import Vault
 from llm_wiki.shell import UNKNOWN, Command
 
@@ -189,7 +191,10 @@ _GIT_COPIES = {  # their options with a value
     "bundle": ("", ("version",)),
     "init": ("b", ("initial-branch", "template", "separate-git-dir", "object-format", "ref-format")),
 }
-_ASK_OPTIONS = ("--accept-partial", "--over-balance", "--retry-failed", "--approved")
+_SHOWN_ITEMS = 40
+_YOURS_TO_SAY = "`llm-wiki"
+_UNREADABLE = "it cannot be read off the command what llm-wiki is told to do"
+_ASK_OPTIONS = ("--accept-partial", "--over-balance", "--retry-failed", "--approved", "--rejected-for-good")
 _ASK_COMMANDS = ("baseline", "checkpoint", "adopt")
 _COMMAND = re.compile(rf"(?:^|[;&|(]\s*|\s)(?:{'|'.join(_WRITERS | _SHELLS)}|cd)\s|>")
 _CLASS = re.compile(r"\[[!^]?(?:[^][]|\[:\w+:\])*\[:\w+:\](?:[^][]|\[:\w+:\])*\]")  # such as [a[:digit:]]
@@ -279,12 +284,16 @@ def answer(decision: Decision | None) -> str:
 
 
 def _strictest(decisions: Iterable[Decision | None]) -> Decision | None:
-    """Return the first refusal, or else the first question."""
+    """Return the first refusal, or else the first question, together with all others about the tool itself."""
     question = None
     for decision in decisions:
         if decision and decision.kind == DENY:
             return decision
-        question = question or decision
+        if question is None:
+            question = decision
+        elif decision and decision.reason not in question.reason and decision.reason.startswith(
+                (_YOURS_TO_SAY, _UNREADABLE)):
+            question = Decision(ASK, f"{question.reason}\n{decision.reason}")
     return question
 
 
@@ -468,6 +477,7 @@ class _Judge:
     """
 
     def __init__(self, vault: Vault, cwd: str) -> None:  # noqa: PLR0915 - so much is worth remembering
+        self.vault = vault
         self.root = Path(os.path.realpath(vault.root))
         self.launcher = Path(os.path.realpath(vault.launcher))
         self.given = {
@@ -2362,22 +2372,37 @@ class _Judge:
         paths = [path for path in self._paths(word) if os.path.lexists(path)]
         return bool(paths) and not any(map(self.place, paths))
 
-    @staticmethod
-    def _launcher(args: list[str]) -> Decision | None:
+    def _launcher(self, args: list[str]) -> Decision | None:
         """Let a person decide about the commands that stand for a decision of theirs."""
         shown = " ".join(args).replace(UNKNOWN, "…")
         names = [arg for arg in args if not arg.startswith("-")]
         # These steps leave nothing to a person.
         harmless = names[:1] in (["status"], ["doctor"]) or (names[:1] == ["op"] and names[1:2] and names[1] in {
-            "validate", "verify", "stage", "figure", "drop", "begin", "decline"})
+            "validate", "verify", "stage", "figure", "drop", "begin", "decline"}) or (
+            names[:1] == ["lint"] and names[1:2] and names[1] in {"begin", "detect", "finish"}) or (
+            names[:2] == ["batch", "status"])
         if any(UNKNOWN in arg for arg in args) and not harmless:
-            return Decision(ASK, f"it cannot be read off the command what llm-wiki is told to do: `{shown}`. Write it "
-                                 "out")
+            return Decision(ASK, f"{_UNREADABLE}: `{shown}`. Write it out")
         if {"-h", "--help"} & set(args) and "--" not in args:
             return None  # it says what it can do, and does nothing
         yours = (any(arg.split("=")[0] in _ASK_OPTIONS for arg in args) or (names[:1] and names[0] in _ASK_COMMANDS)
                  or (names[:1] == ["add"] and "--different" in args) or (names[:1] == ["op"] and "abandon" in names))
-        return Decision(ASK, f"`llm-wiki {shown}` records a decision that only a person can make") if yours else None
+        items = self._items(args) if names[:2] == ["lint", "apply"] else ""
+        return Decision(ASK, f"{_YOURS_TO_SAY} {shown}` records a decision that only a person can make{items}"
+                        ) if yours else None
+
+    def _items(self, args: list[str]) -> str:
+        """Return the items of a lint pass that a command names, so that nobody says yes to a bare number."""
+        words = [word for arg in args for word in (arg.split("=", 1) if arg.startswith("--") else [arg])]
+        try:
+            found = findings.load(self.vault, words[words.index("--op") + 1]).findings
+        except (WikiError, OSError, ValueError, IndexError):
+            return ""  # the command will say what is wrong
+        numbers = {int(word) for word in words if word.isdecimal() and len(word) < 1000}
+        named = [finding for finding in found if finding.number in numbers]
+        return "".join(f"\n[{finding.number}] {finding.about.title}: {log.one_line(finding.text)[:300]}"
+                       for finding in named[:_SHOWN_ITEMS]) + (
+            f"\n… and {len(named) - _SHOWN_ITEMS} more" if len(named) > _SHOWN_ITEMS else "")
 
     def _wrapped(self, name: str, args: list[str]) -> Iterator[Decision | None]:  # noqa: C901 - one step per option
         """Judge the command behind `env`, `sudo` and the like."""

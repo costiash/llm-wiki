@@ -32,6 +32,14 @@ def is_tag(text: str) -> bool:
     return all(words) and letters and text == text.lower() and not text.isdigit()
 
 
+def words(text: str) -> list[str]:
+    """Return the words of a name in small letters, with the signs that carry a meaning spelled out: C++ is not C#."""
+    said = {"+": " plus ", "#": " sharp ", "&": " and ", "%": " percent "}
+    plain = unicodedata.normalize("NFC", text).lower().strip().lstrip("#")
+    return "".join(said.get(char) or (char if char.isalnum() or unicodedata.category(char)[0] == "M" else " ")
+                   for char in plain).split()
+
+
 @dataclass(frozen=True)
 class Kind:
     """One of the three kinds of page: source, aggregate or derived."""

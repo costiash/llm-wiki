@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -14,15 +15,18 @@ from types import FrameType
 from typing import Any
 
 import pytest
-from conftest import PROOFING, SOURCE, YEAST, page
+from conftest import DERIVED, PROOFING, SOURCE, YEAST, page
 
-from llm_wiki import ops, state, tx
+from llm_wiki import ops, pages, state, tx
 from llm_wiki.errors import RefusedError
+from llm_wiki.lint import apply, findings, passes
+from llm_wiki.lint.apply import Choice
 from llm_wiki.state import Wiki
 
 # Deleting folders happens in shutil, so a crash in there counts too.
 TRACED = {tx.__file__, state.__file__, ops.__file__, shutil.__file__}
 Files = dict[str, bytes]
+SECOND = "derived-2026-01-03-salt"
 
 
 def killed_at(step: int, action: Callable[[], object]) -> bool:
@@ -279,3 +283,89 @@ def test_a_recovery_is_on_the_disk_before_its_journal_goes(
     monkeypatch.setattr(Path, "unlink", check_first)
     assert len(tx.recover(wiki.vault)) == 1
     assert not folder.exists()
+
+
+# A lint pass: a repair, the list of what was found and the log go together.
+
+
+@pytest.fixture
+def linted(wiki: Wiki, monkeypatch: pytest.MonkeyPatch) -> tuple[Wiki, str]:
+    """A pass with two repairs that wait: an answer goes, and a page gets a draft that its verifier has passed."""
+    moment = wiki.now()
+    monkeypatch.setattr(Wiki, "now", lambda _: moment)
+    many = [f"source-kim{year}-rye" for year in range(2015, 2021)]
+    rest = "[" + ", ".join(f'"[[{slug}]]"' for slug in many) + "]"
+    texts = {**{slug: page(slug) for slug in many}, DERIVED: page(DERIVED, sources=rest),
+             SECOND: page(SECOND, sources=rest), YEAST: page(YEAST, body="a\n\nb", drop="tags")}
+    for slug, text in texts.items():
+        wiki.vault.page(slug).write_text(text)
+    ledger = {slug: state.sha256(path.read_bytes()) for slug, path in pages.files(wiki.vault).items()}
+    wiki.vault.state.mkdir(exist_ok=True)
+    wiki.vault.pages_ledger.write_bytes(state.dump_json(ledger))
+    operation, _ = passes.begin(wiki)
+    this = passes.look(wiki, operation.id)
+    numbers = {finding.kind: finding.number for finding in this.open()}
+    assert (numbers["form"], numbers["near-duplicate"]) == (2, 3)
+    apply.automatic(wiki, operation.id)
+    ops.stage(wiki, operation.id, YEAST).copy.write_text(page(YEAST, body="a\n\nb"))
+    ops.check(wiki, operation.id)
+    staged = state.digest(state.staged_files(wiki.vault, operation.id))
+    record = state.load_operation(wiki.vault, operation.id)
+    record.verdicts[f"neutrality-auditor {staged}"] = "CLEAN"
+    record.passed[ops.VERIFY] = staged
+    state.save_operation(wiki.vault, record)
+    folder = wiki.vault.staging(operation.id).parent / "verdicts"
+    folder.mkdir()
+    (folder / f"neutrality-auditor-{staged[:12]}.json").write_text(
+        json.dumps({"agent": "neutrality-auditor", "verdict": "CLEAN", "findings": []}))
+    return wiki, operation.id
+
+
+@pytest.mark.parametrize(("number", "choice"), [(2, Choice()), (3, Choice(delete=[SECOND]))])
+def test_a_repair_killed_at_any_line_is_all_or_nothing(
+    linted: tuple[Wiki, str], monkeypatch: pytest.MonkeyPatch, number: int, choice: Choice,
+) -> None:
+    wiki, op_id = linted
+    monkeypatch.setattr(sys.modules[__name__], "TRACED", {tx.__file__, state.__file__, apply.__file__, passes.__file__})
+
+    def repair() -> None:
+        apply.approved(wiki, op_id, [number], choice)
+
+    def there() -> tuple[Files, str]:
+        return content(wiki), findings.load(wiki.vault, op_id).find(number).state
+
+    snapshot = Snapshot(wiki)
+    old = there()
+    repair()
+    new = there()
+    assert (old[1], new[1]) == (findings.OPEN, findings.DONE)
+    seen = []
+    for step in every_step(repair, snapshot.restore, stride=5):
+        tx.recover(wiki.vault)
+        found = there()
+        assert found in (old, new), f"a mix after a kill at step {step}"
+        seen.append(found == new)
+        if found == old:
+            repair()
+            assert there() == new, f"the pass cannot go on after a kill at step {step}"
+        passes.look(wiki, op_id)
+        if number != 2:
+            ops.drop(wiki, op_id, YEAST)  # the draft of the other item
+        passes.finish(wiki, op_id)
+        assert state.holder(wiki.vault) is None
+    assert {True, False} == set(seen)
+
+
+def test_a_pass_killed_while_it_ends(linted: tuple[Wiki, str]) -> None:
+    wiki, op_id = linted
+    ops.drop(wiki, op_id, YEAST)
+    snapshot = Snapshot(wiki)
+    old = content(wiki)
+    passes.finish(wiki, op_id)
+    new = content(wiki)
+    for step in every_step(lambda: passes.finish(wiki, op_id), snapshot.restore, stride=5):
+        tx.recover(wiki.vault)
+        assert content(wiki) in (old, new), f"a mix after a kill at step {step}"
+        if content(wiki) == old:
+            passes.finish(wiki, op_id)
+        passes.begin(wiki)

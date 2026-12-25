@@ -341,6 +341,11 @@ sh {TOOL} checkpoint
 {TOOL} adopt /tmp/x
 {TOOL} op abandon --op x --reason y
 {TOOL} op commit --op x --accept-partial
+{TOOL} lint apply --op x --approved 1 2
+{TOOL} lint apply --op x --rejected-for-good 1
+{TOOL} lint apply --op x --rejected-for-good=1
+{TOOL} batch run --detach --over-balance --near-focus a
+{TOOL} batch run --retry-failed
 {TOOL} add x --different
 {TOOL} status; {TOOL} checkpoint
 {TOOL} op commit --op $SOMETHING
@@ -520,6 +525,12 @@ tar czf /tmp/x.tgz /tmp/x
 patch .work/ops/op1/staging/x.md <<'EOF' ⏎ --- a ⏎ EOF
 .llm-wiki/bin/llm-wiki baseline declare --help
 .llm-wiki/bin/llm-wiki checkpoint --help
+.llm-wiki/bin/llm-wiki lint begin
+.llm-wiki/bin/llm-wiki lint apply --op x
+.llm-wiki/bin/llm-wiki lint apply --op x --fine 3 --reason "a quotation"
+.llm-wiki/bin/llm-wiki lint apply --op x --rejected 3
+.llm-wiki/bin/llm-wiki batch run --detach --near-focus a b
+.llm-wiki/bin/llm-wiki batch status --wait 1500
 .llm-wiki/bin/llm-wiki op abandon --help
 .llm-wiki/bin/llm-wiki baseline declare -h
 T=$(mktemp); grep -rho '\\[\\[[^]]*' wiki > $T; sort $T | uniq -c

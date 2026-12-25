@@ -57,6 +57,19 @@ HOOKS: list[tuple[str, dict[str, bool], bool]] = [
 ]
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption("--part", metavar="N/M", help="run only every Mth test, beginning with the Nth")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Let several processes share the tests. Neighbours are often equally slow, so they go to different ones."""
+    if part := config.getoption("--part"):
+        number, of = map(int, part.split("/"))
+        mine = items[number - 1::of]
+        config.hook.pytest_deselected(items=[item for item in items if item not in set(mine)])
+        items[:] = mine
+
+
 class HookCase:
     """A wiki in a project of this kind, in a home folder of its own, with these settings."""
 

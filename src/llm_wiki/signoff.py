@@ -109,15 +109,19 @@ def checkpoint(wiki: Wiki, *, neutral: bool) -> None:
                       vault.ops_ledger: Change(ledger, state.with_result(ledger, line))})
 
 
-def ingests_since_checkpoint(vault: Vault) -> int:
-    count = 0
+def ingests_since_checkpoint(vault: Vault) -> tuple[int, bool]:
+    """Return how many sources were ingested since the last one, and whether a batch was among them."""
+    count, batch = 0, False
     for record in state.read_results(vault):
         if record.get("kind") == "checkpoint":
-            count = 0
+            count, batch = 0, False
         elif record.get("kind") == "ingest" and record.get("result") == "committed":
             count += 1
-    return count
+        elif record.get("kind") == "batch" and record.get("ingested"):
+            batch = True
+    return count, batch
 
 
 def checkpoint_due(wiki: Wiki) -> bool:
-    return focus_question(wiki.vault) is not None and ingests_since_checkpoint(wiki.vault) >= INGESTS_BETWEEN
+    count, batch = ingests_since_checkpoint(wiki.vault)
+    return focus_question(wiki.vault) is not None and (batch or count >= INGESTS_BETWEEN)

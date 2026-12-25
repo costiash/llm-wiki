@@ -30,6 +30,7 @@
       "Edit(/.work/ops/*/verdicts/**)",
       "Edit(/.work/ops/*/earlier/**)",
       "Edit(/.work/asks/**)",
+      "Edit(/.work/batch/**)",
       "WebFetch",
       "WebSearch"
     ]

@@ -12,6 +12,8 @@ from llm_wiki.pages import Page, is_same, link_target, same_letters
 from llm_wiki.paths import DERIVED_PREFIX, SYSTEM_PAGES
 from llm_wiki.schema import DERIVED, REQUIRED_FIELDS, SOURCE, TRACES, Kind, Schema, is_tag
 
+# What a problem is about. A lint pass repairs each of these in another way.
+FORM, LINK, FRONT_LINK, TAGS = "form", "link", "link in the frontmatter", "tags"
 OPEN_CODE_BLOCK = "a code block (```) is never closed, so the rest of the page counts as code"
 _TRACE = re.compile(r"- \[\[[^\[\]]+\]\] — \S.*")
 
@@ -20,6 +22,8 @@ _TRACE = re.compile(r"- \[\[[^\[\]]+\]\] — \S.*")
 class Problem:
     slug: str
     message: str
+    about: str = FORM
+    target: str = ""  # of a link
 
     def __str__(self) -> str:
         return f"{self.slug}: {self.message}"
@@ -75,8 +79,8 @@ class _Checker:
         self.traces()
         return self.problems
 
-    def say(self, message: str) -> None:
-        self.problems.append(Problem(self.page.slug, message))
+    def say(self, message: str, about: str = FORM, target: str = "") -> None:
+        self.problems.append(Problem(self.page.slug, message, about, target))
 
     def field_names(self) -> None:
         missing = [name for name in REQUIRED_FIELDS if name not in self.front]
@@ -114,7 +118,8 @@ class _Checker:
             return
         for tag in value:
             if not isinstance(tag, str) or not is_tag(tag):
-                self.say(f"the tag {_short(tag)} must be lowercase words joined by hyphens, and not only digits")
+                self.say(f"the tag {_short(tag)} must be lowercase words joined by hyphens, and not only digits",
+                         TAGS)
 
     def sources(self, value: object) -> None:
         if self.kind.type != SOURCE:
@@ -148,15 +153,16 @@ class _Checker:
         for entry in value:
             target = _only_link(entry)
             if target is None:
-                self.say(f"'{name}' has {_short(entry)}, which is not one quoted [[link]]")
+                self.say(f"'{name}' has {_short(entry)}, which is not one quoted [[link]]", FRONT_LINK)
             elif target == self.page.slug:
-                self.say(f"'{name}' names the page itself")
+                self.say(f"'{name}' names the page itself", FRONT_LINK)
             elif target in seen:
-                self.say(f"'{name}' names [[{target}]] twice")
+                self.say(f"'{name}' names [[{target}]] twice", FRONT_LINK)
             elif target not in wanted:
                 exists = target in self.known.source_layer | self.known.derived
                 self.say(f"'{name}' names [[{target}]], which "
-                         + (f"is not a {layer} page" if exists else "does not exist"))
+                         + (f"is not a {layer} page" if exists else "does not exist"), FRONT_LINK,
+                         "" if exists else target)
             seen.add(target or "")
 
     def section_names(self) -> None:
@@ -176,11 +182,12 @@ class _Checker:
             if target in self.known.derived:
                 if self.kind.in_source_layer:
                     self.say(f"links to the derived page [[{target}]]; pages of type {self.kind.type} may link "
-                             "to the source layer only")
+                             "to the source layer only", LINK, target)
                 elif target not in {self.page.slug, *self.cited()}:
-                    self.say(f"links to the derived page [[{target}]], which 'derived_citations' does not name")
+                    self.say(f"links to the derived page [[{target}]], which 'derived_citations' does not name",
+                             FRONT_LINK)
             elif target not in self.known.source_layer and target not in SYSTEM_PAGES:
-                self.say(f"links to [[{target}]], which does not exist")
+                self.say(f"links to [[{target}]], which does not exist", LINK, target)
 
     def cited(self) -> set[str | None]:
         value = self.front.get("derived_citations")

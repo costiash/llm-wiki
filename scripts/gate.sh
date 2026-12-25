@@ -7,6 +7,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 while IFS= read -r name; do unset "$name"; done < <(git rev-parse --local-env-vars)
 
 PYTHONS=(3.10 3.13)
+PARTS=6
 failed=()
 names=()
 pids=()
@@ -60,9 +61,11 @@ done
 start "ruff" with_python "${PYTHONS[0]}" ruff check .
 for version in "${PYTHONS[@]}"; do
   start "mypy $version" with_python "$version" mypy --python-version "$version" --cache-dir ".mypy_cache/$version" .
-  # The crash tests take the longest, so they get a process of their own.
-  start "pytest $version, crash tests" with_python "$version" pytest -q -p no:cacheprovider tests/test_crash.py
-  start "pytest $version, the rest" with_python "$version" pytest -q -p no:cacheprovider --ignore=tests/test_crash.py
+  # Several processes share the tests; together they run each of them once.
+  for ((part = 1; part <= PARTS; part++)); do
+    start "pytest $version, part $part of $PARTS" \
+      with_python "$version" pytest -q -p no:cacheprovider --part "$part/$PARTS"
+  done
 done
 start "shellcheck" check_shell_scripts
 start "leak check" with_python "${PYTHONS[0]}" python scripts/leak_check.py

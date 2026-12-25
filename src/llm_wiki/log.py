@@ -31,9 +31,14 @@ class LoggedEntry(Entry):
     when: datetime | None = None
 
 
+_OBEYED = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+
+
 def one_line(text: str) -> str:
     """Flatten text from a person or a source, so it cannot fake another entry and can always be written."""
-    return " ".join(text.encode("utf-8", "backslashreplace").decode().split())
+    flat = " ".join(text.encode("utf-8", "backslashreplace").decode().split())
+    # Signs that a terminal obeys, or that turn the order of what is shown.
+    return _OBEYED.sub("", flat)
 
 
 def links(slugs: Sequence[str]) -> str:

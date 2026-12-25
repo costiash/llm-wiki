@@ -825,7 +825,7 @@ def test_how_long_a_verifier_may_take(
 ) -> None:
     given = []
 
-    def ask(_: object, questions: list[object], *, seconds: float) -> list[child.Answer]:
+    def ask(_: object, questions: list[object], *, seconds: float, **_more: object) -> list[child.Answer]:
         given.append(seconds)
         return [child.Answer(None, "x") for _ in questions]
 

@@ -64,6 +64,15 @@ def load_text(text: str) -> object:
     return _load(text, _TextLoader)
 
 
+def lines_of(text: str, name: str) -> tuple[int, int]:
+    """Return the first line of a field in a mapping that `load` can read, and the line behind its value."""
+    for key, value in yaml.compose(text, Loader=_Loader).value:
+        if key.value == name:
+            end = value.end_mark
+            return key.start_mark.line, max(key.start_mark.line, end.line - (end.column == 0)) + 1
+    raise ValueError(f"there is no field {name}")
+
+
 def _load(text: str, loader: type[_Loader]) -> object:
     try:
         data: object = yaml.load(text, Loader=loader)  # all of them are SafeLoaders

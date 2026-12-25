@@ -208,6 +208,13 @@ class Operation:
     # Passed checks: name -> digest of the staged bytes it passed on.
     passed: dict[str, str] = field(default_factory=dict)
     failed_rounds: int = 0
+    # Who sent the drafts back, one entry for each failed round: names of verifiers, or "validate".
+    sent_back: list[str] = field(default_factory=list)
+    # Why the last `op verify` got no verdict from a verifier, and what kind of trouble that was.
+    no_verdict: str = ""
+    trouble: str = ""
+    # The Claude session of a batch that began it. None for an operation that a person has begun.
+    session: str | None = None
     # An ingest: the id of the source, the page of the version it replaces, and the page of a newer version.
     source: str | None = None
     supersedes: str | None = None
@@ -224,10 +231,12 @@ class Operation:
     def is_sound(self) -> bool:
         """Whether a record read from disk has the right types."""
         texts = [self.base, self.passed, self.made, self.earlier, self.verdicts]
+        if not isinstance(self.sent_back, list) or not all(isinstance(names, str) for names in self.sent_back):
+            return False
         return type(self.failed_rounds) is int and all(
             isinstance(part, dict) and all(isinstance(value, str) for value in part.values()) for part in texts
         ) and all(isinstance(value, (str, type(None))) for value in (
-            self.source, self.supersedes, self.newer, self.question))
+            self.source, self.supersedes, self.newer, self.question, self.session, self.no_verdict, self.trouble))
 
     @property
     def holder(self) -> Holder:
@@ -252,7 +261,7 @@ def load_operation(vault: Vault, op_id: str) -> Operation:
     path = _record(vault, op_id)
     try:
         operation = Operation(**load_object(path))
-    except TypeError:
+    except (TypeError, UnicodeEncodeError):  # the second: an id that cannot be the name of a folder
         operation = None
     if operation is None or not operation.is_sound():
         raise WikiError(f"{path} is missing or damaged; abandon operation {op_id}")

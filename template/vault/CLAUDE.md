@@ -12,7 +12,7 @@ The purpose and scope of this wiki, and its focus question if it has one:
 |---|---|
 | `raw/` | Only `llm-wiki add`. A source never changes after that |
 | `wiki/`: pages, `index.md`, `log.md`, `.state/` | Only the `llm-wiki` tool. It makes the index and the log itself |
-| `CHARTER.md`, `guidance/`, `llm-wiki.yaml` | The people of this wiki. Ask before you change one |
+| `CHARTER.md`, `guidance/`, `llm-wiki.yaml` | The people of this wiki. Ask before you change one. Only a lint pass adds a few lines to `guidance/`, through the tool |
 | `.work/` | Drafts go into `.work/ops/<operation>/staging/`, files of an audit into `.work/audits/<audit>/`. The rest is the tool's |
 | `CLAUDE.md`, `.claude/`, `.llm-wiki/`, `.gitignore`, `.gitattributes` | Only the tool, when it is installed or upgraded |
 
@@ -21,11 +21,13 @@ The tool is `.llm-wiki/bin/llm-wiki`:
 - `status`: what is in the wiki and what is open
 - `add <file or web address>`: copy a source into `raw/`. If it says that a source looks like one that is there already, show both to the person and let them decide; `--different` is their word, not yours
 - `op …`: the steps of an ingest and of filing an answer. `/wiki-ingest` and `/wiki-query` say how they go together. Only one operation runs at a time; `status` names it. `op drop --op <id> <page>` takes a draft out of the staging folder
+- `lint …`: the steps of a lint pass, which finds and repairs what went wrong over time. `/wiki-lint` says how they go together
+- `batch …`: ingest every source without a page, one after the other. `/wiki-batch-ingest` starts it; `batch status` shows how it goes
 - `baseline declare`, `checkpoint`, `op abandon`: a person decides about these. Offer them, and never answer for the person
 - `doctor`: check that everything the wiki needs works
 - `recover`: undo a write that a crash cut off
 
-A person starts an ingest with `/wiki-ingest <source>` and a question with `/wiki-query <question>`. Drafts go into the staging folder the tool names, `.work/ops/<operation>/staging/`, and nowhere else.
+A person starts an ingest with `/wiki-ingest <source>`, many of them with `/wiki-batch-ingest`, a question with `/wiki-query <question>`, and a lint pass with `/wiki-lint`. Drafts go into the staging folder the tool names, `.work/ops/<operation>/staging/`, and nowhere else.
 
 If a rule or the tool refuses something, tell the person. Do not look for a way around it.
 

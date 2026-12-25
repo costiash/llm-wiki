@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -164,17 +165,39 @@ PAPER = [(72, 720, 20, "Salt and the Speed of Rye Starters"), *lines([
 
 
 def skill(wiki: Wiki, prompt: str) -> str:
-    """Run a skill the way a batch does, where nobody can be asked."""
+    """Run a skill where nobody can be asked.
+
+    What it may do is given here: Claude Code does not follow the settings of a folder that no person has trusted yet.
+    """
     done = subprocess.run(
         ["claude", "-p", prompt, "--setting-sources", "project", "--permission-mode", "dontAsk", "--strict-mcp-config",
-         "--allowedTools", "Bash(.llm-wiki/bin/llm-wiki op *)", "Edit(.work/ops/*/staging/**)", "Agent(Explore)"],
+         "--allowedTools", "Bash(.llm-wiki/bin/llm-wiki op *)", "Bash(.llm-wiki/bin/llm-wiki lint *)",
+         "Edit(.work/ops/*/staging/**)", "Agent(Explore,lint-body-sweep)"],
         cwd=wiki.vault.root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1500, check=True)
     return done.stdout
 
 
+def batch(wiki: Wiki, *arguments: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([wiki.vault.launcher, "batch", *arguments], cwd=wiki.vault.root, capture_output=True,
+                          text=True, timeout=2000, check=False)
+
+
+def kill_in_the_middle(wiki: Wiki) -> None:
+    """Start a batch, and kill its driver when the first session has begun its ingest."""
+    driver = subprocess.Popen([wiki.vault.launcher, "batch", "run"], cwd=wiki.vault.root, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, start_new_session=True)
+    deadline = time.monotonic() + 300
+    while state.holder(wiki.vault) is None:
+        assert driver.poll() is None
+        assert time.monotonic() < deadline
+        time.sleep(0.2)
+    driver.kill()
+    driver.wait()
+
+
 @pytest.fixture(scope="module")
 def busy(place: Path) -> Wiki:
-    """Return a wiki that has ingested a text, a web page and a PDF."""
+    """Return a wiki that has ingested a text by itself, and a web page and a PDF in a batch that was killed once."""
     folder = place / "mill"
     folder.mkdir()
     (folder / "README.md").write_text("A mill.\n")
@@ -189,11 +212,18 @@ def busy(place: Path) -> Wiki:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{server.server_port}/rest.html"
     for item in (place / "cold.md", address, place / "salt.pdf"):
-        source = sources.add(wiki, str(item)).source
-        said = skill(wiki, f"/wiki-ingest {source.path}")
-        assert sources.load(wiki.vault)[-1].page, said
+        sources.add(wiki, str(item))
     server.shutdown()
     server.server_close()
+    first = sources.load(wiki.vault)[0]
+    said = skill(wiki, f"/wiki-ingest {first.path}")
+    assert sources.load(wiki.vault)[0].page, said
+    kill_in_the_middle(wiki)
+    assert "was cut off" in batch(wiki, "status").stdout
+    assert batch(wiki, "run", "--detach").returncode == 0
+    ended = batch(wiki, "status", "--wait", "1500")
+    assert ended.returncode == 0, ended.stdout
+    assert all(source.page for source in sources.load(wiki.vault)), ended.stdout
     return wiki
 
 
@@ -208,7 +238,34 @@ def test_one_source_of_each_type_is_ingested(busy: Wiki) -> None:
     assert [str(found) for found in doctor.run(busy.vault, ask_claude=False) if found.level == doctor.PROBLEM] == []
     collected = [page for slug, page in everything.items() if not slug.startswith("source-")]
     assert any(len(page.front["sources"]) > 1 for page in collected), "no page brings two sources together"
-    assert [entry.operation for entry in log.parse(busy.vault.log.read_text(), "UTC")] == ["ingest"] * 3
+    assert [entry.operation for entry in log.parse(busy.vault.log.read_text(), "UTC")] == [
+        "ingest", "batch", "ingest", "ingest", "batch"], "nothing was done twice"
+    listing = subprocess.run(["ps", "-A", "-ww", "-o", "args="], capture_output=True, text=True, check=True).stdout
+    assert not [line for line in listing.splitlines() if "/wiki-ingest" in line and "--session-id" in line]
+
+
+def test_planted_defects_are_found_and_repaired(busy: Wiki) -> None:
+    """One defect the tool repairs by itself, one a person decides about, and one an agent has to see and repair."""
+    source = next(str(row.page) for row in sources.load(busy.vault) if row.kind == "web")
+    path = busy.vault.page(source)
+    good = path.read_text()
+    words = "This source page was made in the last ingest of our wiki, and the pages of the wiki were updated."
+    lost = "See also [[source-nobody1999-rye]]."
+    path.write_text(good.replace("## Content\n", f"## Content\n\n{words} {lost}\n", 1))
+    ledger = state.load_pages_ledger(busy.vault) | {source: state.sha256(path.read_bytes())}
+    busy.vault.pages_ledger.write_bytes(state.dump_json(ledger))
+    busy.vault.index.write_text("# Index\n")
+    said = skill(busy, "/wiki-lint Nobody is here to answer questions.")
+    entries = log.parse(busy.vault.log.read_text(), "UTC")
+    assert (entries[-1].operation, entries[-1].subject) == ("lint", "summary"), said
+    text = path.read_text()
+    assert "last ingest" not in text, said
+    assert "[[source-nobody1999-rye]]" in text, "nobody said yes to that"
+    assert "4.6" in text, "the repair keeps what the page says"
+    assert source in busy.vault.index.read_text()
+    assert any(line.startswith("Read: all pages") for line in entries[-1].lines), said
+    assert any("broken-link" in line for line in entries[-1].lines if line.startswith("Not decided"))
+    assert state.holder(busy.vault) is None
 
 
 def test_a_question_is_answered_and_filed(busy: Wiki) -> None:

@@ -10,7 +10,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from llm_wiki import clock, log, pages, schema, signoff, sources, state
+from llm_wiki import clock, log, pages, schema, signoff, sources, state, validate
 from llm_wiki.errors import RefusedError
 from llm_wiki.pages import Page
 from llm_wiki.paths import SYSTEM_PAGES
@@ -18,6 +18,9 @@ from llm_wiki.state import Operation, Wiki
 from llm_wiki.tx import Change, Changes
 
 DISPOSITIONS = "dispositions.json"
+LINT = "lint"  # the kind of operation
+GUIDANCE_FILES = ("ingest.md", "query.md")  # what lint may add lines to; selection.md is what a person signs off
+GUIDANCE_DRAFTS = {f"guidance-{name}": name for name in GUIDANCE_FILES}
 UPDATE, TRACE, SKIP = "update", "trace", "skip"
 _CHOICES = (UPDATE, TRACE, SKIP)
 _DATE = re.compile(r"-(\d{4}-\d{2}-\d{2})-")
@@ -80,8 +83,24 @@ class Staging:
 class Plain:
     """An operation without rules of its own."""
 
-    extra: frozenset[str] = frozenset()  # files in staging that are no pages
     verifiers: tuple[str, ...] = ()
+
+    def is_extra(self, name: str) -> bool:  # noqa: ARG002
+        """Return whether a file in staging is no page, and belongs there."""
+        return False
+
+    def can_drop(self, name: str) -> bool:
+        """Return whether an author may take this file out of staging again."""
+        return not self.is_extra(name)
+
+    @property
+    def leaves_links(self) -> bool:
+        """Whether links that lead nowhere on the live page may stay: a lint pass has an item of its own for them."""
+        return False
+
+    def judges(self, files: Mapping[str, bytes]) -> tuple[str, ...]:  # noqa: ARG002
+        """Return the verifiers that have to pass these drafts."""
+        return self.verifiers
 
     def taken(self, operation: Operation, slug: str) -> str:  # noqa: ARG002
         """Return what to do about a draft with the name of a live page."""
@@ -125,8 +144,10 @@ class Plain:
 class Ingest(Plain):
     """One source: its page, the pages it changes, and a word about every other page of the source layer."""
 
-    extra = frozenset({DISPOSITIONS})
     verifiers = ("coverage-verifier", "neutrality-auditor")
+
+    def is_extra(self, name: str) -> bool:
+        return name == DISPOSITIONS
 
     def taken(self, operation: Operation, slug: str) -> str:
         if slug == operation.supersedes:
@@ -398,7 +419,81 @@ class Answer(Plain):
         return [f"Question: {operation.question}", f"Filed: {log.links(created)}"]
 
 
+class Lint(Plain):
+    """The drafts of one repair in a lint pass."""
+
+    def is_extra(self, name: str) -> bool:
+        return not name.endswith(".md") or name in GUIDANCE_DRAFTS
+
+    def can_drop(self, name: str) -> bool:
+        return not self.is_extra(name) or name in GUIDANCE_DRAFTS
+
+    @property
+    def leaves_links(self) -> bool:
+        return True
+
+    def judges(self, files: Mapping[str, bytes]) -> tuple[str, ...]:
+        drafts = [name for name in files if not self.is_extra(name)]
+        about_sources = [name for name in drafts if not name.startswith(f"{schema.DERIVED}-")]
+        return (*(["neutrality-auditor"] if about_sources else []),
+                *(["citation-verifier"] if len(about_sources) < len(drafts) else []))
+
+    def commit_refusal(self, wiki: Wiki) -> str | None:  # noqa: ARG002
+        return "a lint pass writes its repairs with `lint apply`, and ends with `lint finish`"
+
+    def prepare(self, wiki: Wiki, operation: Operation, files: Mapping[str, bytes]) -> Prepared:
+        done = Prepared(dict(files))
+        _date(operation, done, pages.files(wiki.vault), wiki.config.timezone)
+        return done
+
+    def problems(self, wiki: Wiki, operation: Operation, staging: Staging) -> Iterator[str]:
+        answers = [slug for slug in staging.pages if slug.startswith(f"{schema.DERIVED}-")]
+        if answers and len(staging.pages) > 1:
+            yield f"{', '.join(answers)}: an answer is repaired by itself, with no other draft in staging"
+        if new := [slug for slug in staging.new if slug.startswith((f"{schema.SOURCE}-", f"{schema.DERIVED}-"))]:
+            yield f"a lint pass makes no new page for a source or an answer: {', '.join(new)}"
+        for slug, (page, before) in staging.pages.items():
+            if page.error or before is None:
+                continue
+            lost = (_named(before, "sources") - _named(page, "sources")) & {*staging.live, *staging.pages}
+            if lost and not slug.startswith(f"{schema.SOURCE}-"):  # that one must name none
+                yield f"{slug}: 'sources' no longer names {log.links(sorted(lost))}"
+            if (asked := _question(before)) and not _keeps_question(wiki, page, before):
+                yield f"{slug}: ## {schema.QUESTION} has changed; it is what somebody asked, so it stays: {asked}"
+        yield from _wrong_dates(wiki, operation, staging)
+        yield from _marks(wiki, operation, staging)
+        yield from _lost_traces(wiki, operation, staging)
+
+
+def _question(page: Page) -> str:
+    return pages.same_letters(" ".join("\n".join(
+        section.text for section in page.sections if section.title == schema.QUESTION).split())
+                              ) if page.slug.startswith(f"{schema.DERIVED}-") else ""
+
+
+def _keeps_question(wiki: Wiki, page: Page, before: Page) -> bool:
+    """In a damaged page other text can stand under that heading. Then only its first lines are the question."""
+    asked, now = _question(before), _question(page)
+    if before.error == pages.NOT_UTF8:
+        return _ascii(asked) == _ascii(now)
+    titles = [section.title for section in before.sections]
+    sections = next((kind.sections for kind in wiki.schema.kinds if kind.type == schema.DERIVED), ())
+    if not before.open_code_block and all(titles.count(title) == 1 for title in sections):
+        return asked == now
+    lines = [line for section in before.sections if section.title == schema.QUESTION
+             for line in section.text.split("\n")]
+    return bool(now) and now in {pages.same_letters(" ".join(" ".join(lines[:count]).split()))
+                                 for count in range(1, len(lines) + 1)}
+
+
+def _ascii(text: str) -> str:
+    """Return what can be read of a text in an unknown old encoding."""
+    return " ".join(re.sub(r"[^\x20-\x7e]+", " ", text).split())
+
+
 def of(operation: Operation) -> Plain:
+    if operation.kind == LINT:
+        return Lint()
     if operation.source is not None:
         return Ingest()
     return Answer() if operation.question is not None else Plain()
@@ -455,7 +550,7 @@ def _date(operation: Operation, done: Prepared, live: Mapping[str, Path], timezo
             continue
         page = pages.decode(slug, data)
         if not page.error:
-            before = pages.decode(slug, live[slug].read_bytes()) if slug in live else None
+            before = pages.salvaged(slug, live[slug].read_bytes()) if slug in live else None
             done.files[name] = _dated(page.text, operation, before, timezone).encode()
 
 
@@ -495,7 +590,8 @@ def _marks(wiki: Wiki, operation: Operation, staging: Staging) -> Iterator[str]:
 
 def _mark(name: str, now: Mapping[str, object], live: Mapping[str, object], known: Collection[str]) -> str | None:
     """Return what is wrong with one field of a draft, compared with the live page."""
-    kept = name in now and name in live and pages.is_same(now[name], live[name])
+    kept = name in now and name in live and (
+        isinstance(live[name], pages.UnreadableText) or pages.is_same(now[name], live[name]))
     mark = name == "stale" or name.startswith("suppress_")
     if name in live and not kept and (not isinstance(live[name], bool) if mark else name not in known):
         return (f"the field '{name}' is gone or has changed; somebody added it to the live page, so keep it as it is "
@@ -544,14 +640,30 @@ def _lost_traces(wiki: Wiki, operation: Operation, staging: Staging) -> Iterator
 
 def _gone(page: Page, before: Page) -> list[pages.Trace]:
     """Return the entries that the live page has and the draft has not, or not as often. One without words is none."""
-    left = Counter(wording(entry) for entry in pages.traces(page.text))
+    seen = _ascii if before.error == pages.NOT_UTF8 else str
+    there = pages.traces(page.text)
+    left = Counter(seen(wording(entry)) for entry in there)
     gone = []
     for entry in pages.traces(before.text):
-        words = wording(entry)
+        words = seen(wording(entry))
         if words and not left[words]:
             gone.append(entry)
         left[words] -= 1 if left[words] else 0
+    # Of what is left, a line can be one of these that got the right form.
+    for entry in [entry for entry in gone if not validate.is_trace(entry.text)]:
+        right = next((words for each in there
+                      if left[words := seen(wording(each))] and _is_put_right(entry, each, seen)), None)
+        if right is not None:
+            gone.remove(entry)
+            left[right] -= 1
     return gone
+
+
+def _is_put_right(old: pages.Trace, new: pages.Trace, seen: Callable[[str], str]) -> bool:
+    """Return whether an entry has the links and the words of one that had a wrong form, whatever stands between."""
+    words, now = (re.findall(r"\w+", seen(re.sub(r"!?\[\[.*?\]\]", " ", pages.same_letters(entry.text))))
+                  for entry in (old, new))
+    return set(old.targets) <= set(new.targets) and (words == now or not words) and bool(words or old.targets)
 
 
 def _names(wiki: Wiki) -> set[str]:
