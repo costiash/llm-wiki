@@ -42,8 +42,8 @@ The tool puts the page into the staging folder itself. Do not edit it, and do no
 `op verify` takes minutes; let it run in the foreground.
 
 - **PASS:** commit. The answer leaves the queue with it.
-- **Any finding, PARTIAL or FAIL:** the answer is not filed. Show the person the findings and decline it with `queue drop`, with what was found as the reason; that ends the operation too. If the question still matters, `/wiki-query` answers it anew.
-- **The one exception:** every finding only says that the page does not name another one on nearly the same question, and that other page was filed earlier in this same run. Then the person may file it with `op commit --op <operation> --accept-partial`. Claude Code asks them once more.
+- **PARTIAL:** all findings are minor, and the person decides. Show them every finding: the sentence of the answer, what is wrong with it, and what the page says. Then ask. If they want it as it is, use `op commit --op <operation> --accept-partial`; Claude Code asks them once more. If not, decline it with `queue drop`, with what was found as the reason; that ends the operation too. What they said before they saw the findings does not count. If nobody is there to answer, stop, and name the operation, the findings and both commands: the answer waits.
+- **FAIL:** the answer is wrong somewhere and is not filed. Show the person the findings and decline it with `queue drop` in the same way. If the question still matters, `/wiki-query` answers it anew.
 - **A page with this name was made meanwhile:** nothing is wrong with the answer. End this with `op abandon --op <operation> --reason 'the name was taken'` and begin again with the same id; it gets another name.
 - **`op validate` finds something else:** the wiki has changed since the answer was checked. Decline it the same way.
 - **"No verdict"** says nothing about the answer. Run `op verify` once more; if it happens again, stop and tell the person. The answer stays in the queue, and `op abandon --op <operation> --reason '<why>'` ends the operation if they agree.

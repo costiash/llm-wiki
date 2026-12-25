@@ -96,7 +96,7 @@ In a session of the **wiki**:
 | `/wiki-ingest <source>` | turn one source into pages |
 | `/wiki-batch-ingest` | the same for every source without a page |
 | `/wiki-query <question>` | answer a question at once, and unchecked. If you want it filed, it is checked first |
-| `/wiki-file-reviewed` | go through the answers that the project asked for, and file or decline each |
+| `/wiki-file-reviewed` | go through the answers that the project asked for, and file or decline each. They are checked once more; a serious finding stops an answer, and about a minor one you decide |
 | `/wiki-lint` | find what went wrong over time, repair it, and ask you about the rest |
 
 If the wiki does not know something, it says so. If the second session still finds something wrong after three tries, you get no answer, and the reason. That happens most with a very wide question to a large wiki: ask for less at once, or use `/wiki-audit`, which splits it.

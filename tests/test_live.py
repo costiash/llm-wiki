@@ -399,11 +399,16 @@ def in_project(wiki: Wiki, prompt: str, *allowed: str, mode: str = "dontAsk") ->
 
 
 def file_all(wiki: Wiki) -> str:
+    """File what waits. If minor findings stop it, the person has to decide; that is this test, in a terminal."""
     done = subprocess.run(
         ["claude", "-p", "/wiki-file-reviewed The person says already: file every answer.", "--setting-sources",
          "project", "--permission-mode", "dontAsk", "--strict-mcp-config", "--allowedTools",
          "Bash(.llm-wiki/bin/llm-wiki op *)", "Bash(.llm-wiki/bin/llm-wiki queue *)"],
         cwd=wiki.vault.root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1500, check=True)
+    if held := state.holder(wiki.vault):
+        assert "--accept-partial" in done.stdout, done.stdout
+        subprocess.run([wiki.vault.launcher, "op", "commit", "--op", held.id, "--accept-partial"],
+                       cwd=wiki.vault.root, check=True)
     assert list(queue.waiting(wiki.vault)) == [], done.stdout
     return done.stdout
 
@@ -572,8 +577,10 @@ def test_the_whole_way(kitchen: Wiki) -> None:
     question = "Does proofing rye sourdough cold make it less sour, and does it cost volume?"
     said = in_project(wiki, f"/wiki-consult {question}", "Bash(llm-wiki/.llm-wiki/bin/llm-wiki ask *)")["result"]
     assert len([*queue.waiting(wiki.vault)]) == 1, said
-    file_all(wiki)
-    assert len([slug for slug in pages.files(wiki.vault) if slug.startswith("derived-")]) == 1
+    [(_, found)] = queue.waiting(wiki.vault)
+    assert isinstance(found, queue.Queued)
+    said = f"{found.answer.draft}\n\n{file_all(wiki)}"
+    assert len([slug for slug in pages.files(wiki.vault) if slug.startswith("derived-")]) == 1, said
     said = in_project(wiki, "/wiki-audit Which acidity can we expect from the proofing in src/proof.py, and what does "
                             "salt do to it?", "Skill")["result"]
     [folder] = wiki.vault.audits.iterdir()
@@ -632,7 +639,8 @@ def test_an_older_wiki_of_real_size(place: Path) -> None:
 
     begun = view.start(wiki, os.environ["LLM_WIKI_QUESTION"])
     ended = view.wait(wiki, begun, 1600)
-    assert ended.state == protocol.ANSWERED, ended
+    print(view.attempts(ended))
+    assert ended.state == protocol.ANSWERED, ended.reason
     [(_, found)] = queue.waiting(wiki.vault)
     assert isinstance(found, queue.Queued)
     print(found.answer.question, found.answer.draft.factual_grounding, found.answer.draft.caveats, sep="\n\n")

@@ -151,8 +151,9 @@ class _Worker:
     def _draft(self, last: Attempt | None) -> Draft:
         prompt = f"The question, word for word:\n\n{self.ask.question}\n"
         if last:
-            prompt += ("\nThis draft did not pass. Write the answer anew and put right what was found; look at the "
-                       "pages again before you do.\n\n" + json.dumps(last.draft, ensure_ascii=False, indent=2)
+            prompt += ("\nThis draft did not pass. Put right what was found, and look at the pages again before you "
+                       "do. Give back every other sentence word for word: nothing was found about it.\n\n"
+                       + json.dumps(last.draft, ensure_ascii=False, indent=2)
                        + f"\n\nWhat {last.found_by} found:\n\n" + "".join(f"- {text}\n" for text in last.problems))
         question = Question(prompt, SCHEMA, self.wiki.config.models.author, AUTHOR, "high")
         return self._session(question, float("inf"), Draft.read)

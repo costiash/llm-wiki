@@ -724,6 +724,17 @@ def test_a_finding_needs_the_word_of_a_person(wiki: Wiki, queued: str, judged: B
     assert ops.commit(wiki, begun.operation.id, accept_partial=True).created == [begun.page]
 
 
+def test_a_critical_finding_stops_an_answer_whatever_a_person_says(wiki: Wiki, queued: str, judged: Behave) -> None:
+    begun = filing.begin(wiki, queued)
+    with pytest.raises(RefusedError, match="take it out with `queue drop`"):
+        judged(wiki, begun.operation.id, "FAIL")
+    for agrees in (False, True):
+        with pytest.raises(RefusedError):
+            ops.commit(wiki, begun.operation.id, accept_partial=agrees)
+    assert not wiki.vault.page(begun.page).exists()
+    assert wiki.vault.queued(queued).exists()
+
+
 def test_declining_ends_the_filing_too(wiki: Wiki, queued: str) -> None:
     begun = filing.begin(wiki, queued)
     assert filing.drop(wiki, queued, "it is\nwrong") == begun.operation.id

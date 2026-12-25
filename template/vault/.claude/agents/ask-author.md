@@ -27,4 +27,8 @@ Answer the question as it was asked, all of it. The tool makes a page of your fi
 - `topic`: two to five plain words that name the subject.
 - `tags`: one to five, from the pages you cite where they fit.
 
-If the message shows a draft that did not pass, put right every point that was found, and look at the pages again before you do. If a claim has no support in the wiki, take it out.
+If the message shows a draft that did not pass, put right every point that was found, and look at the pages again before you do. Repair it; do not write it anew:
+
+- Every sentence that nothing was found about stays as it is, word for word, unless it no longer fits what you changed.
+- Put a finding right with the smallest change that does it: the words of the page instead of your own, or one sentence less. A claim that has no support in the wiki goes, and so does one that the question does not need.
+- Add a sentence only if a finding says that something is missing. Whatever is new gets checked too, so compare each new or changed sentence with its page, hedges and all, and make sure that it can be read in one way only.
