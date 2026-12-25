@@ -86,10 +86,12 @@ def replace_file(path: Path, data: bytes, mode: int = 0o666) -> None:
 def exclusive(vault: Vault, seconds: float = FLOCK_SECONDS) -> Iterator[None]:
     """Hold the write lock. The system drops it when the process ends, however it ends."""
     if not vault.wiki.is_dir():
-        raise WikiError(f"{vault.wiki} is missing")
+        raise WikiError(f"{vault.wiki} is missing, and with it all pages. Put it back, from git or from a copy. To go "
+                        "on without them, make an empty folder there")
     # What is left of a write gets deleted, and through a link that would be files of somebody else. A clone can bring
     # such a link along.
-    if link := next((path for path in (vault.wiki, vault.state, vault.transactions) if path.is_symlink()), None):
+    if link := next((path for path in (vault.wiki, vault.state, vault.transactions, vault.ledger_lock)
+                     if path.is_symlink()), None):
         raise WikiError(f"{link} is a link to another place, so nothing is written")
     vault.state.mkdir(exist_ok=True)
     fd = os.open(vault.ledger_lock, os.O_RDWR | os.O_CREAT, 0o666)

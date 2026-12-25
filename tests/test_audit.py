@@ -130,7 +130,8 @@ def test_an_audit_from_its_question_to_its_page(wiki: Wiki, capsys: pytest.Captu
     said = steps("render")
     whole = steps.read(audit.WHOLE_ANSWER)
     assert said == (f"report: {steps.folder / audit.WHOLE_REPORT}\npage: {steps.folder / audit.PAGE}\n\n{whole}")
-    assert whole == (f"{ANSWER}\n## Caveats\n\n### {RISE}\n\n{CAVEATS}\n\n### Questions without a checked answer\n\n"
+    assert whole == (f"{ANSWER}\n## Caveats\n\n### {RISE}\n\n{CAVEATS}\n\n"
+                     "### Questions without an answer that counts\n\n"
                      f"- {SALT} (the time for one question was over)\n")
     report = steps.read(audit.WHOLE_REPORT)
     assert re.findall("^## (.*)", report, re.MULTILINE) == [
@@ -466,9 +467,9 @@ def test_no_answer_at_all(steps: Steps) -> None:
     assert "nothing to report" in steps("validate")
     said = steps("render")
     assert steps.code == 0
-    assert said.startswith(f"page: {steps.folder / audit.PAGE}\n\nNo checked answer came back.\n\n- {RISE}: in this")
+    assert said.startswith(f"page: {steps.folder / audit.PAGE}\n\nThere is no answer that counts.\n\n- {RISE}: in this")
     text = seen(steps.read(audit.PAGE))
-    for expected in ("No checked answer came back", "0 of 3 questions", "The time for one question was over."):
+    for expected in ("No answer that counts", "0 of 3 questions", "The time for one question was over."):
         assert expected in text
     for wrong in ("Give the dough", "How this answer was made", "Findings", "The pages behind it", "Claude wrote this"):
         assert wrong not in text, "nothing that a session wrote gets on this page"
@@ -786,6 +787,8 @@ def test_the_page_is_true_for_a_single_question(steps: Steps) -> None:
     shown = seen(steps.read(audit.PAGE))
     assert "1 of 1 question answered and checked" in shown
     assert "turned into one question for the wiki." in shown
+    assert "made the report from this answer" in shown
+    assert "whether the report gives the answer well" in shown
     assert "For it a Claude session read" in shown
     assert "compared this answer with" in shown
     assert "Keep in mind" not in shown, "there is no caveat"
@@ -842,7 +845,7 @@ def test_what_a_session_wrote_cannot_do_anything_on_the_page(steps: Steps) -> No
     assert "default-src 'none'" in text
 
 
-TABLE = '<div class="wide"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr>'
+TABLE = '<div class="wide" tabindex="0"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr>'
 END = "</tr></tbody></table></div>"
 
 
@@ -867,6 +870,26 @@ def shown_as(text: str, *, typed: bool = False) -> str:
     ("[[S|only one]] and [[S]] and [[S#Part]]", "<p>[only one] and [S] and [S]</p>"),
     ("| a | b |\n|---|---|\n| [[S\\|Lee]] | `x` |", f"{TABLE}<td>[Lee]</td><td><code>x</code></td>{END}"),
     ("a | b\n--|--\n- | -", f"{TABLE}<td>-</td><td>-</td>{END}"),
+    ("p\n> 0.05", "<p>p\n&gt; 0.05</p>"),
+    ("p\n> 24 rose\n> and the rest did not", "<p>p</p>\n<blockquote><p>24 rose\nand the rest did not</p></blockquote>"),
+    ("> ```\n> x\n> ```\n> 24 hours later",
+     '<pre tabindex="0">&gt; x</pre>\n<blockquote><p>24 hours later</p></blockquote>'),
+    ("> 1. Weigh\n> 2. Mix", '<blockquote><ul class="list">' + "".join(
+        f'<li class="in0 numbered"><span class="number">{number}.</span> {text}</li>'
+        for number, text in ((1, "Weigh"), (2, "Mix"))) + "</ul></blockquote>"),
+    ("> p\n> > 0.05", "<blockquote><p>p\n&gt; 0.05</p></blockquote>"),
+    ("> > We proofed for\n> > 24 hours.", "<blockquote><p>We proofed for\n24 hours.</p></blockquote>"),
+    ("> " * 3000 + "deep\n> said", "<blockquote><p>deep\nsaid</p></blockquote>"),
+    ("Lee writes:\n\n> 24 of 30 rose.", "<p>Lee writes:</p>\n<blockquote><p>24 of 30 rose.</p></blockquote>"),
+    ("It was stored at\n> -18 degrees.", "<p>It was stored at\n&gt; -18 degrees.</p>"),
+    ("> Lee: it rose.\nIs that true at\n> 30 degrees?",
+     "<blockquote><p>Lee: it rose.\nIs that true at\n&gt; 30 degrees?</p></blockquote>"),
+    ("The limits are\n>= 3 kg\n> 5 kg", "<p>The limits are\n&gt;= 3 kg\n&gt; 5 kg</p>"),
+    (">= 80 % water: is that bread?", "<p>&gt;= 80 % water: is that bread?</p>"),
+    ("He said\n> ... and left.", "<p>He said</p>\n<blockquote><p>... and left.</p></blockquote>"),
+    ("1. a\n1. b\n5. c\n6. d", '<ul class="list">' + "".join(
+        f'<li class="in0 numbered"><span class="number">{number}.</span> {text}</li>'
+        for number, text in ((1, "a"), (2, "b"), (5, "c"), (6, "d"))) + "</ul>"),
     ("a > b\n\n> said\n> > twice", "<p>a &gt; b</p>\n<blockquote><p>said\ntwice</p></blockquote>"),
     ("It was in\n2020. That was good.", "<p>It was in\n2020. That was good.</p>"),
     ("a\n\n---\nb", "<p>a</p>\n<hr>\n<p>b</p>"),
@@ -933,7 +956,11 @@ def test_the_names_of_pages() -> None:
     ("How long should rye rise?", None),
     ("-5 degrees, or 20?\n\n## Why\n" + "- it is flat\n" * 30, "-5 degrees, or 20? Why it is flat it is flat"),
     ("```python\nx = 1\n```\n" + "It is flat. " * 40, "x = 1 It is flat."),
+    ("Is it flat - or not? " * 30, "Is it flat - or not? Is"), ("C# code is slow. " * 30, "C# code is slow. C#"),
+    ("Is it kept at\n> -18 degrees?\n" + "Is it flat? " * 40, "Is it kept at > -18 degrees? Is it flat?"),
     ("x" * 500, "x" * 180), ("Why is it <b>flat</b>? " * 30, "Why is it <b>flat</b>? Why"),
+    ("```x = 1``` is slow.\n" + "Is it flat? " * 40, "```x = 1``` is slow. Is it flat?"),
+    ("```diff\n- a\n+ b\n```\nIs p\n> 0.05?\n" + "Is it flat? " * 40, "- a + b Is p > 0.05? Is it flat?"),
     ("\n" * 20 + "Why?\n" + "\n" * 20 + "And when?", "Why? And when?"),
 ])
 def test_a_long_question_is_folded(steps: Steps, question: str, start: str | None) -> None:
@@ -949,13 +976,20 @@ def test_a_long_question_is_folded(steps: Steps, question: str, start: str | Non
         assert said.startswith(start)
         assert len(said) <= 182
         whole = "".join(seen(shown[2]).split())
-        words = re.sub(r"^(?:## |- |```.*)", "", question, flags=re.MULTILINE)
+        words = re.sub(r"^(?:## |- (?!a)|```[^`\n]*$)|```", "", question, flags=re.MULTILINE)
         assert whole == "".join(words.split()), "all of it is there"
 
 
 def test_paper_is_white() -> None:
     assert audit_style.STYLE.count("color-scheme: dark)") == 1
     assert "@media screen and (prefers-color-scheme: dark)" in audit_style.STYLE
+
+
+def test_a_value_is_set_in_one_layer_only_if_that_one_wins() -> None:
+    """What no layer holds wins over all layers, so a value for wide windows would never count."""
+    values, _, rules = audit_style.STYLE.partition("/* values:end */")
+    assert re.match(r"\s*@layer values, base, [\w, ]+;\s*@layer values \{", values.partition("/* values:start */")[2])
+    assert "--size-title" in rules.partition(":root")[2]
 
 
 def _light(colour: str) -> float:

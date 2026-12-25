@@ -1,0 +1,54 @@
+# The same gate as before every commit, on other computers. A pull request, a push to main, or by hand.
+name: gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # A private repository pays ten times as much for a minute of macOS, so there it only runs by hand.
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || !github.event.repository.private)
+          && '["ubuntu", "macos"]' || '["ubuntu"]') }}
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the leak check reads the whole history
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install the programs that read PDF files and web pages, which some tests use
+        run: |
+          npm install --global @llamaindex/liteparse@2
+          uv tool install 'trafilatura>=2,<3'
+          uv tool dir --bin >>"$GITHUB_PATH"
+      - name: Take the private words of the leak check from the secret
+        env:
+          LEAK_WORDS: ${{ secrets.LEAK_WORDS }}
+        run: |
+          if [ -n "$LEAK_WORDS" ]; then
+            printf '%s\n' "$LEAK_WORDS" >leak-words.local.txt
+          else
+            echo "::warning::There is no secret LEAK_WORDS here, so the leak check looks for paths and addresses only."
+            echo "LEAK_OPTIONS=--without-words" >>"$GITHUB_ENV"
+          fi
+      - name: Gate
+        env:
+          GATE_PYTHONS: ${{ matrix.python }}
+          GATE_PARTS: 3
+        run: scripts/gate.sh

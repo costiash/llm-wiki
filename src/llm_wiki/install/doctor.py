@@ -16,7 +16,7 @@ from llm_wiki import __version__, child, config, readers, rules, signoff, state,
 from llm_wiki.ask import worker
 from llm_wiki.config import Config
 from llm_wiki.errors import WikiError
-from llm_wiki.install import files, init
+from llm_wiki.install import files, init, merge
 from llm_wiki.log import one_line
 from llm_wiki.paths import Vault
 from llm_wiki.state import Wiki
@@ -157,32 +157,8 @@ def _rules(wiki: Wiki, sides: Collection[str] = ("vault", "project")) -> Iterato
         hooks = _part(settings, "hooks", dict)
         if side == "vault" and "status --session" not in json.dumps(_part(hooks, "SessionStart", list)):
             yield Finding(PROBLEM, f"{path} no longer runs `llm-wiki status --session` when a session starts")
-        if not _runs(_part(hooks, "PreToolUse", list), _record(wiki)["guard"].get(side, [])):
+        if not merge.runs(_part(hooks, "PreToolUse", list), _record(wiki)["guard"].get(side, [])):
             yield Finding(PROBLEM, f"{path} no longer runs `llm-wiki guard` before every edit and command")
-
-
-def _runs(groups: list[Any], wanted: list[dict[str, Any]]) -> bool:
-    """Whether the settings start these hooks for the same tools. A person may have added more of them."""
-    there = [group for group in groups if isinstance(group, dict)]
-    return all(
-        any(hook in _part(group, "hooks", list) and _fits(group.get("matcher"), tool) for group in there)
-        for part in wanted for hook in part["hooks"] for tool in part["matcher"].split("|"))
-
-
-def _fits(matcher: object, tool: str) -> bool:
-    """Read a matcher as Claude Code does: names, or a regular expression if there is more in it than names."""
-    if matcher is None:
-        return True
-    if not isinstance(matcher, str):
-        return False
-    if matcher in {"", "*"}:
-        return True
-    if re.fullmatch(r"[\w|, -]+", matcher):
-        return tool in re.split(r"[|, ]+", matcher)
-    try:
-        return re.search(matcher, tool) is not None
-    except re.error:
-        return False
 
 
 def _guard(wiki: Wiki, sides: Collection[str] = ("vault", "project")) -> Iterator[Finding]:

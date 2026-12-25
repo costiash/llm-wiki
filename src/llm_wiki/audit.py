@@ -436,7 +436,7 @@ def caveats(found: Evidence, report: Report) -> list[tuple[str, str]]:
     groups = [(answer.question, answer.draft.caveats) for answer in found.answers
               if answer.draft.caveats and not _NONE.fullmatch(answer.draft.caveats)]
     if found.left_out:
-        groups.append(("Questions without a checked answer", "\n".join(
+        groups.append(("Questions without an answer that counts", "\n".join(
             f"- {pages.on_one_line(each.question)} ({each.why})" for each in found.left_out)))
     if report.own_caveats:
         groups.append(("On the whole", report.own_caveats))

@@ -72,7 +72,7 @@ class Writer:
     def apply(self, changes: Mapping[Path, Change]) -> None:
         """Make all the changes or none, in the order given."""
         for path, change in changes.items():
-            if link := path if path.is_symlink() else _link_on_the_way(self.vault, path):
+            if link := path if path.is_symlink() else link_on_the_way(self.vault, path):
                 raise RefusedError(f"{link} is a link to another file or folder; nothing was changed")
             _check_unedited(path, change)
         todo = [(path, change) for path, change in changes.items() if change.before != change.after]
@@ -167,7 +167,7 @@ def name(vault: Vault, path: Path) -> str:
     return f"../{path.relative_to(vault.root.parent).as_posix()}"
 
 
-def _link_on_the_way(vault: Vault, path: Path) -> Path | None:
+def link_on_the_way(vault: Vault, path: Path) -> Path | None:
     """Return a link among the folders that a file is in. Behind it would be files of somebody else.
 
     Only raw/ may be one, for people who keep their PDFs on another disk.
@@ -222,7 +222,8 @@ def _read_journal(vault: Vault, journal: Path) -> list[_Entry]:
                         f"{journal.parent}")
     if content.get("project") != vault.root.parent.stat().st_ino:
         raise WikiError(f"an unfinished write also changed a project, and {vault.root.parent} is another one. Run "
-                        "`llm-wiki recover` in the folder of that project")
+                        "`llm-wiki recover` in the folder of that project. If that is gone, compare the wiki with "
+                        f"your last version, then delete {journal.parent}")
     return entries
 
 
@@ -249,7 +250,7 @@ def _undo(vault: Vault, folder: Path) -> RolledBack | None:
 def _refuse_elsewhere(vault: Vault, entry: _Entry) -> None:
     """Refuse to undo what is in another place. A journal can come with a clone, made up by somebody who means harm."""
     path = _place(vault, entry.path)
-    link = _link_on_the_way(vault, path)
+    link = link_on_the_way(vault, path)
     if link is None and vault.raw.is_symlink() and path.is_relative_to(vault.raw):
         # Sources are only ever added, so all there is to undo is a file that is just as it was written.
         is_ours = entry.before is None and _hash(state.read_bytes(path)) in {None, entry.after}
@@ -297,7 +298,7 @@ def _hash(data: bytes | None) -> str | None:
 
 
 def _keep(vault: Vault, transaction: str, path: Path, data: bytes) -> None:
-    if link := _link_on_the_way(vault, vault.conflicts / path.name):
+    if link := link_on_the_way(vault, vault.conflicts / path.name):
         raise WikiError(f"{link} is a link to another place, so {path} cannot be kept there; nothing was undone")
     vault.conflicts.mkdir(parents=True, exist_ok=True)
     number = 0

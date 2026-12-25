@@ -54,14 +54,16 @@ class Plan:
 
     def _entries(self) -> list[str]:
         """Say what changes in the project's settings file."""
+        gone = ["    What an earlier wiki, whose folder is gone, left in there is taken out."] * self.side.is_cleaned
         if self.side.merged["new"]:
-            return [f"  {files.SETTINGS}"]
+            return [f"  {files.SETTINGS}", *gone]
         backup = f"{self.folder}/.llm-wiki/backup/"
         lines = [f"  {files.SETTINGS}, by adding only these entries ({backup} keeps a copy of the file as it is now):"]
         added = self.side.merged["lists"]
         lines += [f"    permissions.deny: {rule}" for rule in added["permissions"]["deny"]]
-        return lines + [f"    hooks.PreToolUse: `llm-wiki guard`, before {group['matcher'].replace('|', ', ')}"
-                        for group in added["hooks"]["PreToolUse"]]
+        lines += [f"    hooks.PreToolUse: `llm-wiki guard`, before {group['matcher'].replace('|', ', ')}"
+                  for group in added["hooks"]["PreToolUse"]]
+        return lines + gone
 
 
 def plan(start: Path, *, folder: str = DEFAULT_FOLDER, name: str | None = None, vault_only: bool = False,

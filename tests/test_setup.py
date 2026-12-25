@@ -1391,3 +1391,374 @@ def test_adopt_from_the_command_line(
     assert done.returncode == 0, done.stderr
     assert "3 pages, 2 left out" in done.stdout
     assert "nothing was written" in capsys.readouterr().out
+
+
+# Found by the last readers
+
+
+def test_adopt_writes_through_no_link_below_raw(older: Path, shop: Path, tmp_path: Path) -> None:
+    wiki = setup(shop)
+    entries(older, ("raw/lee.md", b"# Lee\n"), ("raw/papers/kim.md", b"# Kim\n"))
+    (tmp_path / "papers").mkdir()
+    (wiki.vault.raw / "papers").symlink_to(tmp_path / "papers")
+    with pytest.raises(RefusedError, match="papers is a link"):
+        adopt.take(wiki, adopt.look(wiki, older))
+    assert list((tmp_path / "papers").iterdir()) == []
+    assert not (wiki.vault.raw / "lee.md").exists()
+
+
+def test_adopt_keeps_a_note_in_the_new_log(older: Path, shop: Path) -> None:
+    wiki = setup(shop)
+    with wiki.vault.log.open("a") as file:
+        file.write("\nBegun by Ann.\n")
+    adopt.take(wiki, adopt.look(wiki, older))
+    text = wiki.vault.log.read_text()
+    assert text.count(log.TITLE.strip()) <= 1
+    assert text.index("old line") < text.index("Begun by Ann.") < text.index("adopt |")
+
+
+@pytest.mark.parametrize("name", ["Kim's notes", "notes [old]", "a*b", 'say "x"', "back\\slash", "what?",
+                                  "ku\u0308che"])
+def test_a_folder_that_no_rule_can_name_is_refused(shop: Path, name: str) -> None:
+    before = snapshot(shop)
+    wiki = setup(shop)
+    after = snapshot(shop)
+    wiki.vault.root.rename(shop / name)
+    moved = state.open_wiki(shop / name)
+    with pytest.raises(RefusedError, match="Rename it, for example to"):
+        upgrade.run(moved)
+    assert snapshot(shop, without=name) == after
+    moved.vault.installed.unlink()
+    with pytest.raises(RefusedError, match="Rename it, for example to"):
+        upgrade.run(moved)
+    (shop / name).rename(shop / "llm-wiki")
+    upgrade.run(wiki)
+    uninstall.run(uninstall.plan(wiki.vault))
+    assert {name: data for name, data in snapshot(shop).items() if not name.startswith(".claude")} == {
+        name: data for name, data in before.items() if not name.startswith(".claude")}
+
+
+def test_a_wiki_alone_can_have_any_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    folder = tmp_path / "home" / "bakery"
+    folder.mkdir(parents=True)
+    wiki = setup(folder, vault_only=True)
+    wiki.vault.root.rename(folder / "Kim's notes")
+    assert "0 files written" in upgrade.run(state.open_wiki(folder / "Kim's notes"))[0]
+
+
+@pytest.mark.parametrize("version", ["same", "newer"])
+def test_a_lost_record_is_no_circle(
+    shop: Path, version: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    wiki = setup(shop)
+    if version == "newer":
+        newer(monkeypatch, tmp_path)
+    wiki.vault.installed.write_text("<<<<<<< mine\n")
+    said = upgrade.run(wiki)
+    beside = shop / f"{BESIDE}.new"
+    assert beside.exists() == (version == "newer"), said
+    assert uninstall.plan(wiki.vault).changes
+
+
+@pytest.mark.parametrize("record", ["there", "lost"])
+def test_more_tools_for_our_hook_stay(shop: Path, record: str) -> None:
+    wiki = setup(shop)
+    path = shop / files.SETTINGS
+    path.write_text(path.read_text().replace('|Monitor"', '|Monitor|WebFetch"'))
+    changed = path.read_text()
+    assert "WebFetch" in changed
+    if record == "lost":
+        wiki.vault.installed.unlink()
+    said = upgrade.run(wiki)
+    assert path.read_text() == changed
+    assert not [line for line in said if "entries" in line]
+    uninstall.run(uninstall.plan(wiki.vault))
+    assert "llm-wiki" not in path.read_text()
+
+
+@pytest.mark.parametrize("why", ["a newer version", "a rule is gone", "both, and no record"])
+def test_more_tools_stay_when_the_entries_are_written_anew(
+    shop: Path, why: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    wiki, path = setup(shop), shop / files.SETTINGS
+    text = path.read_text().replace('|Monitor"', '|Monitor|WebFetch|mcp__x__y"')
+    if why != "a newer version":
+        text = text.replace('"Edit(/llm-wiki/wiki/**)",', "")
+    path.write_text(text)
+    if why == "both, and no record":
+        wiki.vault.installed.unlink()
+    if why != "a rule is gone":
+        newer(monkeypatch, tmp_path)
+    assert "The tools that you added to its hook stay." in "\n".join(upgrade.run(wiki))
+    settings = json.loads(path.read_text())
+    assert "Edit(/llm-wiki/wiki/**)" in settings["permissions"]["deny"]
+    [_, more] = [group for group in settings["hooks"]["PreToolUse"] if "llm-wiki" in str(group)]
+    assert more["matcher"] == "WebFetch|mcp__x__y"
+    assert problems(wiki) == []
+    # The next version keeps them too, and says nothing about it.
+    monkeypatch.setattr(files, "__version__", "0.0.2")
+    monkeypatch.setattr(upgrade, "__version__", "0.0.2")
+    assert "entries" not in "\n".join(upgrade.run(wiki))
+    assert '"WebFetch|mcp__x__y"' in path.read_text()
+    uninstall.run(uninstall.plan(wiki.vault))
+    assert "llm-wiki" not in path.read_text()
+
+
+@pytest.mark.parametrize("matcher", ["mcp__files__.*", "Read|mcp__files__.*", "mcp__(a|b)__.*", "*", "", None,
+                                     "WebFetch"])
+@pytest.mark.parametrize("why", ["a newer version", "another name"])
+def test_a_second_group_with_our_hook_stays(
+    shop: Path, why: str, matcher: str | None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    wiki, path = setup(shop), shop / files.SETTINGS
+    settings = json.loads(path.read_text())
+    ours = settings["hooks"]["PreToolUse"][-1]
+    second = {"hooks": ours["hooks"]} if matcher is None else {"matcher": matcher, "hooks": ours["hooks"]}
+    settings["hooks"]["PreToolUse"].append(second)
+    settings["permissions"]["deny"].append("Edit(/llm-wiki/.obsidian/**)")
+    path.write_text(json.dumps(settings))
+    if why == "another name":
+        wiki.vault.root.rename(shop / "notes")
+        wiki = state.open_wiki(shop / "notes")
+    else:
+        newer(monkeypatch, tmp_path)
+    for _ in range(2):
+        upgrade.run(wiki)
+        settings = json.loads(path.read_text())
+        groups = [group for group in settings["hooks"]["PreToolUse"] if "llm-wiki" in str(group)]
+        assert [group.get("matcher") for group in groups] == [
+            ours["matcher"], matcher.removeprefix("Read|") if matcher else matcher]
+        assert groups[0]["hooks"] == groups[1]["hooks"]
+        assert problems(wiki) == []
+        assert "Edit(/llm-wiki/.obsidian/**)" in settings["permissions"]["deny"], "a rule of a person"
+    uninstall.run(uninstall.plan(wiki.vault))
+    assert len(commands(path)) == 1
+
+
+def test_a_hook_of_a_person_that_starts_our_guard_stays(shop: Path) -> None:
+    wiki, path = setup(shop), shop / files.SETTINGS
+    settings = json.loads(path.read_text())
+    command = '"$CLAUDE_PROJECT_DIR"/llm-wiki/.llm-wiki/bin/llm-wiki guard --project'
+    settings["hooks"]["PreToolUse"].append({"matcher": "mcp__.*", "hooks": [{"type": "command", "command": command}]})
+    path.write_text(json.dumps(settings))
+    wiki.vault.installed.unlink()
+    for _ in range(2):
+        upgrade.run(wiki)
+        assert command in commands(path)
+
+
+def test_settings_of_our_own_stay_easy_to_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    folder = tmp_path / "home" / "bakery"
+    folder.mkdir(parents=True)
+    plain(folder)
+    wiki, path = setup(folder, folder="k\u00fcche"), folder / files.SETTINGS
+    path.write_text(path.read_text().replace('|Monitor"', '|Monitor|WebFetch"'))
+    newer(monkeypatch, tmp_path)
+    upgrade.run(wiki)
+    text = path.read_text()
+    assert '"WebFetch"' in text
+    assert len(text.splitlines()) > 30
+    assert "k\u00fcche" in text
+
+
+@pytest.mark.parametrize("name", ["llm-wiki", "notes"])
+def test_a_record_older_than_the_settings_leaves_no_rule(
+    shop: Path, name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    wiki, path = setup(shop), shop / files.SETTINGS
+    before = json.loads(path.read_text())["permissions"]["deny"][0]
+    record = wiki.vault.installed.read_bytes()
+    newer(monkeypatch, tmp_path)
+    if name != "llm-wiki":
+        wiki.vault.root.rename(shop / name)
+        wiki = state.open_wiki(shop / name)
+    upgrade.run(wiki)
+    wiki.vault.installed.write_bytes(record)
+    upgrade.run(wiki)
+    uninstall.run(uninstall.plan(wiki.vault))
+    assert json.loads(path.read_text())["permissions"]["deny"] == [before]
+
+
+def test_a_record_older_than_the_settings_leaves_no_hook(
+    shop: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    wiki, path = setup(shop), shop / files.SETTINGS
+    record = wiki.vault.installed.read_bytes()
+    template = newer(monkeypatch, tmp_path) / "project" / files.SETTINGS
+    template.write_text(template.read_text().replace("printf", "echo"))
+    upgrade.run(wiki)
+    wiki.vault.installed.write_bytes(record)
+    upgrade.run(wiki)
+    assert len([command for command in commands(path) if "llm-wiki" in command]) == 1
+    uninstall.run(uninstall.plan(wiki.vault))
+    assert "llm-wiki" not in "\n".join(commands(path))
+
+
+@pytest.mark.parametrize("place", ['"$CLAUDE_PROJECT_DIR"/packages/a/llm-wiki', "/srv/llm-wiki"])
+def test_a_hook_for_a_wiki_elsewhere_stays(shop: Path, place: str) -> None:
+    path, command = shop / files.SETTINGS, f"{place}/.llm-wiki/bin/llm-wiki guard --project"
+    settings = json.loads(path.read_text())
+    settings["hooks"]["PreToolUse"].append({"matcher": "Bash", "hooks": [{"type": "command", "command": command}]})
+    path.write_text(json.dumps(settings))
+    wiki = setup(shop)
+    assert command in commands(path)
+    wiki.vault.installed.unlink()
+    upgrade.run(wiki)
+    uninstall.run(uninstall.plan(wiki.vault))
+    assert command in commands(path)
+
+
+def test_init_says_that_entries_of_a_deleted_wiki_go(shop: Path) -> None:
+    line = "whose folder is gone, left in there is taken out"
+    assert line not in str(init.plan(shop, name="Bread"))
+    wiki = setup(shop)
+    shutil.rmtree(wiki.vault.root)
+    (shop / BESIDE).unlink()
+    for skill in (shop / ".claude" / "skills").glob("wiki-*"):
+        shutil.rmtree(skill)
+    assert line in str(init.plan(shop, name="Bread", folder="notes"))
+    setup(shop, folder="notes")
+    assert "/llm-wiki/" not in (shop / files.SETTINGS).read_text().replace(".llm-wiki/", "")
+
+
+@pytest.mark.parametrize("matcher", ["(?i)read", "(?P<x>Read)", r"\ARead", "Re?+ad"])
+def test_a_matcher_that_claude_code_cannot_read_is_no_guard(shop: Path, matcher: str) -> None:
+    wiki = setup(shop)
+    path = shop / files.SETTINGS
+    settings = json.loads(path.read_text())
+    group = next(group for group in settings["hooks"]["PreToolUse"] if "llm-wiki" in str(group))
+    good, group["matcher"] = group["matcher"], f"{matcher}|{group['matcher']}"
+    path.write_text(json.dumps(settings))
+    assert problems(wiki)
+    upgrade.run(wiki)
+    assert good in [group.get("matcher") for group in json.loads(path.read_text())["hooks"]["PreToolUse"]]
+
+
+def test_it_says_when_entries_are_put_back(shop: Path) -> None:
+    wiki = setup(shop)
+    path = shop / files.SETTINGS
+    settings = json.loads(path.read_text())
+    gone = settings["permissions"]["deny"].pop()
+    path.write_text(json.dumps(settings))
+    changed = path.read_bytes()
+    said = "\n".join(upgrade.run(wiki))
+    assert gone in path.read_text()
+    [copy] = [copy for copy in wiki.vault.backup.iterdir() if copy.read_bytes() == changed]
+    assert f"backup/{copy.name} has the file as it was" in said
+
+
+def test_no_lock_is_made_behind_a_link(shop: Path, tmp_path: Path) -> None:
+    wiki = setup(shop)
+    wiki.vault.ledger_lock.unlink(missing_ok=True)
+    wiki.vault.ledger_lock.symlink_to(tmp_path / "somewhere")
+    with pytest.raises(WikiError, match="is a link to another place"):
+        upgrade.run(wiki)
+    assert not (tmp_path / "somewhere").exists()
+
+
+def test_without_the_pages_it_says_how_to_go_on(shop: Path) -> None:
+    wiki = setup(shop)
+    shutil.rmtree(wiki.vault.wiki)
+    with pytest.raises(WikiError, match="make an empty folder there"):
+        uninstall.run(uninstall.plan(wiki.vault))
+    wiki.vault.wiki.mkdir()
+    uninstall.run(uninstall.plan(wiki.vault))
+    assert not wiki.vault.installed.exists()
+
+
+def commands(settings: Path) -> list[str]:
+    return [hook["command"] for group in json.loads(settings.read_text())["hooks"]["PreToolUse"]
+            for hook in group["hooks"]]
+
+
+@pytest.mark.parametrize("change", ["an older hook", "another name", "another name, and the hook alone"])
+def test_with_a_lost_record_nothing_old_stays(shop: Path, change: str) -> None:
+    before = json.loads((shop / files.SETTINGS).read_text())
+    wiki, path = setup(shop, folder="my notes"), shop / files.SETTINGS
+    if change == "an older hook":
+        path.write_text(path.read_text().replace("printf", "echo"))
+    if change == "another name, and the hook alone":
+        settings = json.loads(path.read_text())
+        settings["permissions"] = before["permissions"]
+        settings["hooks"]["PreToolUse"][-1]["hooks"].append({"type": "command", "command": "./mine.sh"})
+        path.write_text(json.dumps(settings))
+    wiki.vault.installed.unlink()
+    if change != "an older hook":
+        wiki.vault.root.rename(shop / "notes")
+        wiki = state.open_wiki(shop / "notes")
+    said = "\n".join(upgrade.run(wiki))
+    assert "changed, gone or old" in said
+    assert len([command for command in commands(path) if "llm-wiki" in command]) == 1
+    assert ("/my notes/" in path.read_text()) == (change == "an older hook")
+    assert problems(wiki) == []
+    uninstall.run(uninstall.plan(wiki.vault))
+    assert "llm-wiki" not in path.read_text()
+    assert ("./mine.sh" in commands(path)) == (change == "another name, and the hook alone")
+    assert json.loads(path.read_text())["permissions"] == before["permissions"]
+
+
+def test_a_wiki_from_another_project_is_a_second_one(shop: Path, tmp_path: Path) -> None:
+    other = tmp_path / "home" / "cafe"
+    other.mkdir()
+    plain(other)
+    moved = setup(other, folder="notes")
+    first = setup(shop)
+    before = snapshot(shop, without="notes")
+    moved.vault.root.rename(shop / "notes")
+    second = state.open_wiki(shop / "notes")
+    for command in (upgrade.run, lambda wiki: uninstall.plan(wiki.vault)):
+        with pytest.raises(RefusedError, match="a project can have only one"):
+            command(second)
+    assert snapshot(shop, without="notes") == before
+    upgrade.run(first)
+    assert problems(first) == []
+    # What the message says to do to keep the second one.
+    uninstall.run(uninstall.plan(first.vault))
+    shutil.move(first.vault.root, tmp_path / "away")
+    said = "\n".join(upgrade.run(second, with_project=True))
+    assert "was changed here" not in said
+    assert not list(shop.rglob("*.new"))
+    assert len([command for command in commands(shop / files.SETTINGS) if "llm-wiki" in command]) == 1
+    assert problems(second) == []
+
+
+def test_a_newer_wiki_is_not_called_damaged(shop: Path) -> None:
+    wiki = setup(shop)
+    record = json.loads(wiki.vault.installed.read_text())
+    record["version"] = "99.0"
+    record["project"][".claude/commands/wiki-new.md"] = "0" * 64
+    wiki.vault.installed.write_text(json.dumps(record))
+    with pytest.raises(RefusedError, match="newer than this one"):
+        upgrade.run(wiki)
+
+
+@pytest.mark.parametrize("record", ["there", "lost"])
+def test_a_copy_beside_the_wiki_says_what_is_in_the_way(shop: Path, record: str) -> None:
+    wiki = setup(shop)
+    shutil.copytree(wiki.vault.root, shop / "copy", symlinks=True)
+    copy = state.open_wiki(shop / "copy")
+    if record == "lost":
+        copy.vault.installed.unlink()
+    with pytest.raises(RefusedError, match="a project can have only one"):
+        upgrade.run(copy)
+    with pytest.raises(RefusedError, match="a project can have only one" if record == "there" else "upgrade` writes"):
+        uninstall.plan(copy.vault)
+    shutil.move(wiki.vault.root, shop.parent / "away")
+    upgrade.run(copy)
+    assert problems(copy) == []
+
+
+def test_a_folder_with_the_old_name_is_named(shop: Path) -> None:
+    wiki = setup(shop)
+    wiki.vault.root.rename(shop / "notes")
+    (shop / "llm-wiki").mkdir()
+    renamed = state.open_wiki(shop / "notes")
+    with pytest.raises(RefusedError, match=r"bakery/llm-wiki has its old name now"):
+        upgrade.run(renamed)
+    (shop / "llm-wiki").rmdir()
+    upgrade.run(renamed)
+    assert problems(renamed) == []

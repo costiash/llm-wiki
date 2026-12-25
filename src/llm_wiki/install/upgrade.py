@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -29,6 +30,8 @@ _PROGRAMS = (LAUNCHER, f"{TOOL_FOLDER}/{PROGRAM}")  # nobody edits these, so ano
 # What installed.json may name: never a source, a page, or what a person writes.
 _OURS = re.compile(r"\.(?:llm-wiki|claude|obsidian)/.+|CLAUDE\.md|\.gitignore|\.gitattributes")
 _OURS_IN_PROJECT = re.compile(r"\.claude/(?:rules/llm-wiki[\w.-]*|(?:skills|agents)/wiki-.+)")
+# A folder's name goes into permission rules, JSON and the shell, and with these signs the rules would not hold.
+_NO_NAME = re.compile(r"['\"\\*?\[\]\x00-\x1f\x7f]")
 _NOTHING: dict[str, Any] = {"managed": {}, "project": {}, "merged": {}, "folders": [], "beside": {}, "guidance": []}
 
 
@@ -55,7 +58,7 @@ class _Plan:
             else:
                 self.said.append(f"{path} was changed here, so it stays. The new version is beside it: {path}{NEW}")
             there, name = state.read_bytes(beside), tx.name(self.vault, beside)
-            is_ours = there is not None and sha256(there) == self.old["beside"].get(name)
+            is_ours = there is not None and self.old["beside"].get(name) in {sha256(there), sha256(as_written(there))}
             if not is_known and new is not None:
                 if there not in {None, new} and not is_ours:
                     raise RefusedError(f"{beside} is in the way, and it is not from llm-wiki. Nothing was changed; "
@@ -123,8 +126,16 @@ def installed(vault: Vault) -> dict[str, Any]:
     if not isinstance(record["beside"], dict) or (record["merged"] and not _is_whole(record["merged"])):
         return dict(_NOTHING)
     # It is in git, so it can come from anybody. Whatever it names may be deleted.
+    if record["project"]:
+        project_side.refuse_second(vault)
     if not _names_only_ours(vault, record):
-        raise RefusedError(f"{vault.installed} names files or rules that are not from llm-wiki. Nothing was changed")
+        _refuse_older(record)  # a newer version can bring files that this one does not know
+        others = _other_folders(vault, record)
+        advice = (f"If you renamed this wiki, {others[0]} has its old name now: give that folder another name for a "
+                  "moment, and run `llm-wiki upgrade` here" if others else
+                  "Put the file back from git, or delete it and run `llm-wiki upgrade`")
+        raise RefusedError(f"{vault.installed} names files or rules that are not from llm-wiki. {advice}. "
+                           "Nothing was changed")
     return record
 
 
@@ -151,18 +162,39 @@ def _names_only_ours(vault: Vault, record: Mapping[str, Any]) -> bool:
                     for items in lists.values() for item in items))
 
 
+def _other_folders(vault: Vault, record: Mapping[str, Any]) -> list[Path]:
+    """Return the other folders that the entries are for. This wiki was renamed, or is a copy of one still there."""
+    rules = record["merged"].get("lists", {}).get("permissions", {}).get("deny", [])
+    names = {name for rule in rules if (name := project_side.folder_in(rule))}
+    places = [vault.root.parent / name for name in sorted(names)]
+    return [place for place in places if place.exists() and not place.samefile(vault.root)]
+
+
 def _is_our_entry(vault: Vault, item: object) -> bool:
     """Whether a rule or a hook in the project's settings can be from this wiki, also from before it was renamed."""
     if isinstance(item, str):
-        rule = re.fullmatch(r"(?:Read|Edit)\(/([^/]+)/.+\)", item)
-        if rule is None:
+        name = project_side.folder_in(item)
+        if name is None:
             return False
-        place = vault.root.parent / rule[1]
-        return rule[1] == vault.root.name or not place.exists() or place.samefile(vault.root)
+        place = vault.root.parent / name
+        return name == vault.root.name or not place.exists() or place.samefile(vault.root)
     hooks = item.get("hooks") if isinstance(item, dict) else None
     return isinstance(hooks, list) and all(
         isinstance(hook, dict) and LAUNCHER in str(hook.get("command")) and isinstance(hook["command"], str)
         for hook in hooks)
+
+
+def _refuse_name(name: str) -> None:
+    """Refuse a folder that no rule can name. `init` lets nobody make one, but a wiki can be renamed later."""
+    better = unicodedata.normalize("NFC", _NO_NAME.sub("", name))
+    if sign := _NO_NAME.search(name):
+        why = f"of the {sign[0]!r}"
+    elif better != name:
+        why = "its accents are signs of their own"
+    else:
+        return
+    raise RefusedError(f"the rules for the project's sessions cannot name the folder {name!r}, because {why}. Rename "
+                       f"it, for example to {better!r}. Nothing was changed")
 
 
 def _refuse_older(old: Mapping[str, Any]) -> None:
@@ -185,6 +217,7 @@ def _has_project(plan: _Plan, made: Installation, *, wanted: bool) -> bool:
             plan.said.append("nothing was set up for the project's sessions, because nobody knows whether you want "
                              "that. If you do, use `llm-wiki upgrade --with-project`")
         return False
+    _refuse_name(vault.root.name)
     if project in init.no_project():
         raise RefusedError(f"{vault.root} is directly in {project}, and what belongs to a project cannot be set up "
                            "there. Move the wiki into the folder of its project first")
@@ -235,19 +268,35 @@ def _project_side(plan: _Plan, made: Installation) -> dict[str, Any]:
     vault, old = plan.vault, plan.old
     project = vault.root.parent
     project_side.refuse_links(project)
-    project_side.refuse_clashes(project, made.for_project, old["project"])
+    project_side.refuse_second(vault)
+    is_lost = "version" not in old and project_side.is_set_up(project, made)  # nobody knows, but these are ours
+    known = dict.fromkeys(made.for_project, "") if is_lost else old["project"]
+    project_side.refuse_clashes(project, made.for_project, known)
     folders = sorted({*old["folders"], *project_side.missing_folders(project, made.project)})
     plan.replace(project, made.for_project, old["project"])
     now = state.read_bytes(project / SETTINGS)
     ours, record = made.project[SETTINGS], old["merged"]
-    if record and _same_entries(old, ours) and project_side.has_entries(project, now, ours):
-        return {"merged": record, "folders": folders}
-    without = project_side.take_out(project, now, record or merge.claim(ours))
-    merged = project_side.add_entries(project, without, made)
+    fits = bool(record) and _same_entries(old, ours)
+    claimed = project_side.claim(vault, now, ours, record, fits=fits)
+    is_changed = bool(record or is_lost) and now is not None and merge.is_changed(now, claimed)
+    # A lost record is written anew if it can be whole.
+    if ((fits or (not record and is_changed)) and claimed["lists"] == (record or merge.claim(ours))["lists"]
+            and project_side.has_entries(project, now, ours)):
+        return {"merged": claimed, "folders": folders}  # all of it is there, and a person may have added to it
+    without = project_side.take_out(project, now, claimed)
+    guard = old["guard"].get("project") if isinstance(old.get("guard"), dict) else None
+    wider = project_side.with_more_tools(vault, now, ours, guard if isinstance(guard, list) else [])
+    merged = project_side.add_entries(project, without, wider)
+    copy = project_side.backup(vault, now)
     if merged.data != now:
         plan.changes[project / SETTINGS] = Change(now, merged.data)
-        if now is None or sha256(now) != record.get("after"):  # else nobody changed what we wrote
-            plan.changes |= project_side.backup(vault, now)
+        if is_changed or now is None or sha256(now) != record.get("after"):  # else nobody changed what we wrote
+            plan.changes |= copy
+        if is_changed:
+            stays = " The tools that you added to its hook stay." if wider != ours else ""
+            plan.said.append(f"the entries of llm-wiki in {SETTINGS} were changed, gone or old, and are now those of "
+                             f"this version.{stays} {', '.join(tx.name(vault, path) for path in copy)} has the file as "
+                             "it was")
     return {"merged": merged.record, "folders": folders}
 
 

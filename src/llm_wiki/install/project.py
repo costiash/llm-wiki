@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
+import re
 import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -14,11 +16,16 @@ from llm_wiki import state
 from llm_wiki.errors import RefusedError
 from llm_wiki.install import merge
 from llm_wiki.install.files import LAUNCHER, RULE, SETTINGS, Installation
-from llm_wiki.paths import Vault
+from llm_wiki.paths import CONFIG_NAME, TOOL_FOLDER, Vault
 from llm_wiki.tx import Change, Changes
 
 _OPT_OUT = "`llm-wiki init --vault-only` makes a wiki that leaves the project alone"
 _NO_LINK = "Nothing was changed. Put a real one in its place first"
+
+
+_FOLDER_RULE = re.compile(r"(?:Read|Edit)\(/([^/]+)/.+\)")
+# Every version of our hook begins like this, and one that a person wrote does not. A name with a space is in quotes.
+_OUR_HOOK = re.compile(rf"^tool=\"\$CLAUDE_PROJECT_DIR\"/'?([^/'\"]+)/{re.escape(LAUNCHER)}")
 
 
 @dataclass(frozen=True)
@@ -28,6 +35,7 @@ class Side:
     changes: Changes = field(default_factory=dict)
     merged: dict[str, Any] = field(default_factory=dict)
     folders: list[str] = field(default_factory=list)  # that were not there before
+    is_cleaned: bool = False  # entries that an earlier wiki left behind go
 
     @property
     def record(self) -> dict[str, object]:
@@ -43,23 +51,86 @@ def new(vault: Vault, made: Installation) -> Side:
     refuse_clashes(project, made.for_project, {}, _OPT_OUT)
     before = state.read_bytes(project / SETTINGS)
     # Entries of an earlier wiki whose folder somebody deleted. They are ours, so an uninstall has to find them.
-    without = take_out(project, before, _claim(before, made, vault.root.name))
+    without = take_out(project, before, claim(vault, before, made.project[SETTINGS]))
     if is_left := without != before:  # then the empty lists around them were ours, too
         without = without if merge.says_anything(without) else None
-    merged = add_entries(project, without, made)
+    merged = add_entries(project, without, made.project[SETTINGS])
     changes = {project / path: Change(state.read_bytes(project / path), data)
                for path, data in made.for_project.items()}
     changes[project / SETTINGS] = Change(before, merged.data)
     changes |= backup(vault, before)
     folders = all_folders(made.project) if is_left else missing_folders(project, made.project)
-    return Side(changes, merged.record, folders)  # a folder only goes when it is empty
+    return Side(changes, merged.record, folders, is_left)  # a folder only goes when it is empty
 
 
-def _claim(before: bytes | None, made: Installation, folder: str) -> dict[str, Any]:
-    """Return a record of our entries, and of a hook that an older version wrote for a wiki in this folder."""
-    record = merge.claim(made.project[SETTINGS])
-    record["lists"]["hooks"]["PreToolUse"] += merge.groups_with(before, f"{folder}/{LAUNCHER}")
-    return record
+def claim(
+    vault: Vault, now: bytes | None, ours: bytes, record: Mapping[str, Any] | None = None, *, fits: bool = False,
+) -> dict[str, Any]:
+    """Return a record of all entries that are ours, and of nothing else. The one from installed.json can be lost, or
+    older than the settings, or for a folder that has another name now. `fits`: it is of this version and folder."""
+    claimed: dict[str, Any] = json.loads(json.dumps(record or merge.claim(ours)))
+    folder = vault.root.name
+    names = {*_gone(vault, now), folder}
+    known = claimed["lists"].get("permissions", {}).get("deny", [])
+    wanted = {rule.replace(f"(/{folder}/", f"(/{name}/", 1) for name in names if name != folder or not fits
+              for rule in json.loads(ours)["permissions"]["deny"]}
+    rules = [rule for rule in merge.listed(now, "permissions", "deny")
+             if isinstance(rule, str) and rule in wanted and rule not in known]
+    known = [hook for group in claimed["lists"].get("hooks", {}).get("PreToolUse", []) for hook in group["hooks"]]
+    groups = [{"hooks": [hook]} for name, _, hook in merge.hooks_with(now, _OUR_HOOK)
+              if name in names and hook not in known]
+    for part, key, more in (("permissions", "deny", rules), ("hooks", "PreToolUse", groups)):
+        if more:
+            claimed["lists"].setdefault(part, {}).setdefault(key, []).extend(more)
+    return claimed
+
+
+def with_more_tools(vault: Vault, now: bytes | None, ours: bytes, before: list[Any]) -> bytes:
+    """Return our entries, and the hook once more for all that a person had it run for besides. `before`: our hooks as
+    we wrote them."""
+    settings = json.loads(ours)
+    groups = settings["hooks"]["PreToolUse"]
+    known = {tool for group in [*before, *groups] if isinstance(group, dict)
+             for tool in str(group.get("matcher")).split("|")}
+    names, more = {*_gone(vault, now), vault.root.name}, []
+    for name, matcher, _ in merge.hooks_with(now, _OUR_HOOK):
+        left = merge.without_tools(matcher, known)
+        if name in names and left != "|" and left not in more:
+            more.append(left)
+    if not more:
+        return ours
+    groups += [{**({} if matcher is None else {"matcher": matcher}), "hooks": groups[0]["hooks"]} for matcher in more]
+    return (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode()
+
+
+def _gone(vault: Vault, now: bytes | None) -> set[str]:
+    """Return the names of wikis that have entries, but no folder any more."""
+    return {name for name in _named(now) if not os.path.lexists(vault.root.parent / name)}
+
+
+def folder_in(rule: object) -> str | None:
+    """Return the folder in the project that a rule is for."""
+    match = _FOLDER_RULE.fullmatch(rule) if isinstance(rule, str) else None
+    return match[1] if match else None
+
+
+def _named(settings: bytes | None) -> set[str]:
+    """Return the folders of the wikis that the settings have entries for."""
+    names = {name for name, _, _ in merge.hooks_with(settings, _OUR_HOOK)}
+    return names | {str(folder_in(rule)) for rule in merge.listed(settings, "permissions", "deny")
+                    if rule == f"Edit(/{folder_in(rule)}/{TOOL_FOLDER}/**)"}
+
+
+def refuse_second(vault: Vault) -> None:
+    """Refuse if the project's settings are for another wiki. The rule and the skills there can only be for one."""
+    settings = vault.root.parent / SETTINGS
+    for name in sorted(_named(state.read_bytes(settings) if settings.is_file() else None)):
+        place = vault.root.parent / name
+        if (place / CONFIG_NAME).is_file() and not place.samefile(vault.root):
+            raise RefusedError(f"the entries of llm-wiki in the project's settings are for {place}, which is another "
+                               "wiki, and a project can have only one. To keep that one, move this one out of the "
+                               "project. To keep this one, run `llm-wiki uninstall` in that one, move it out, and run "
+                               "`llm-wiki upgrade --with-project` here. Nothing was changed")
 
 
 def refuse_links(project: Path, advice: str = _NO_LINK) -> None:
@@ -82,7 +153,8 @@ def refuse_clashes(project: Path, ours: Mapping[str, bytes], known: Mapping[str,
             if path in known or not os.path.lexists(place) or _is_only(place, project / path, data):
                 continue
             raise RefusedError(f"{place} is there already, and llm-wiki brings one with this name. Nothing was "
-                               f"written. Give yours another name first. {advice}".rstrip())
+                               "written. Give yours another name first, or delete it if it is left over from an "
+                               f"earlier wiki. {advice}".rstrip())
 
 
 def _is_only(place: Path, file: Path, data: bytes) -> bool:
@@ -96,13 +168,13 @@ def is_set_up(project: Path, made: Installation) -> bool:
     settings = state.read_bytes(project / SETTINGS) if (project / SETTINGS).is_file() else None
     try:
         return (project / RULE).exists() or merge.holds(settings, made.project[SETTINGS])
-    except RefusedError:  # in a form that we never write to
+    except (RefusedError, ValueError):  # in a form that we never write to, or a name that fits into no settings
         return False
 
 
-def add_entries(project: Path, before: bytes | None, made: Installation) -> merge.Merged:
+def add_entries(project: Path, before: bytes | None, ours: bytes) -> merge.Merged:
     try:
-        return merge.add(before, made.project[SETTINGS])
+        return merge.add(before, ours)
     except RefusedError as error:
         raise _unusable(project, error) from error
 

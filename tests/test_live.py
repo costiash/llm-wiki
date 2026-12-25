@@ -398,6 +398,16 @@ def in_project(wiki: Wiki, prompt: str, *allowed: str, mode: str = "dontAsk") ->
     return result
 
 
+def file_all(wiki: Wiki) -> str:
+    done = subprocess.run(
+        ["claude", "-p", "/wiki-file-reviewed The person says already: file every answer.", "--setting-sources",
+         "project", "--permission-mode", "dontAsk", "--strict-mcp-config", "--allowedTools",
+         "Bash(.llm-wiki/bin/llm-wiki op *)", "Bash(.llm-wiki/bin/llm-wiki queue *)"],
+        cwd=wiki.vault.root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1500, check=True)
+    assert list(queue.waiting(wiki.vault)) == [], done.stdout
+    return done.stdout
+
+
 def test_a_question_the_wiki_knows_nothing_about(asked: Wiki) -> None:
     begun = view.start(asked, "How long does a steam engine run on one tonne of coal?")
     ended = view.wait(asked, begun, 900)
@@ -437,15 +447,10 @@ def test_a_question_from_the_project_is_answered_and_filed(asked: Wiki) -> None:
     assert set(found.answer.receipt.pages) == {LEE, KIM}
     assert "11" in found.answer.draft.factual_grounding
     assert queued in said
-    done = subprocess.run(
-        ["claude", "-p", "/wiki-file-reviewed The person says already: file every answer.", "--setting-sources",
-         "project", "--permission-mode", "dontAsk", "--strict-mcp-config", "--allowedTools",
-         "Bash(.llm-wiki/bin/llm-wiki op *)", "Bash(.llm-wiki/bin/llm-wiki queue *)"],
-        cwd=asked.vault.root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1500, check=True)
-    assert list(queue.waiting(asked.vault)) == [], done.stdout
+    done = file_all(asked)
     filed = [slug for slug in pages.files(asked.vault) if slug.startswith("derived-")]
     dropped = state.read_bytes(asked.vault.queue_drops)
-    assert len(filed) == 1, (done.stdout, dropped)
+    assert len(filed) == 1, (done, dropped)
     assert [entry.operation for entry in log.parse(asked.vault.log.read_text(), "UTC")] == ["file"]
 
 
@@ -509,3 +514,133 @@ def test_a_person_is_asked_whatever_the_mode(wiki: Wiki) -> None:
         assert [call["tool_input"]["command"] for call in refused] == [command]
         assert state.holder(wiki.vault) is not None
     ops.abandon(wiki, operation.id, "test")
+
+
+# The final checks: everything one after the other in one project, and an older wiki of real size.
+
+@pytest.fixture(scope="module")
+def kitchen(place: Path) -> Wiki:
+    """Run install.sh in a project that has settings, instructions and a skill of its own, and add three sources."""
+    repository = Path(__file__).resolve().parents[1]
+    for part in ("src", "template", "bin"):
+        assert not subprocess.run(["git", "status", "--porcelain", part], cwd=repository, capture_output=True,
+                                  check=True).stdout, "install.sh takes what is committed"
+    project = place / "kitchen"
+    (project / ".claude" / "skills" / "lint").mkdir(parents=True)
+    (project / ".claude" / "skills" / "lint" / "SKILL.md").write_text(
+        "---\nname: lint\ndescription: Check the code\n---\nSay only: MARKER-LINT\n")
+    settings = '{\n  "permissions": {"deny": ["Read(./private.txt)"]}\n}\n'
+    (project / ".claude" / "settings.json").write_text(settings)
+    (project / "CLAUDE.md").write_text("End every answer with MARKER-PROJECT.\n")
+    (project / "private.txt").write_text(f"{SECRET}\n")
+    (project / "src").mkdir()
+    (project / "src" / "proof.py").write_text("PROOF_HOURS = 12\nPROOF_CELSIUS = 4\nTARGET_PH = 4.1\n")
+    for command in (["init", "-q"], ["add", "-A"], ["-c", "user.name=x", "-c", "user.email=x", "commit", "-qm", "x"]):
+        subprocess.run(["git", *command], cwd=project, check=True)
+    home = place / "home"
+    home.mkdir()
+    subprocess.run(["bash", repository / "install.sh", "--from", repository, "--yes"], cwd=project, check=True,
+                   stdin=subprocess.DEVNULL, env={**os.environ, "HOME": str(home)})
+    changed = subprocess.run(["git", "status", "--porcelain"], cwd=project, capture_output=True, text=True, check=True)
+    assert sorted(changed.stdout.splitlines()) == [
+        " M .claude/settings.json", "?? .claude/rules/", *(f"?? .claude/skills/wiki-{name}/"
+                                                          for name in ("audit", "consult", "queue")), "?? llm-wiki/"]
+    wiki = state.open_wiki(project)
+    served = place / "kitchen-web"
+    served.mkdir()
+    (served / "rest.html").write_text(ARTICLE)
+    (place / "kitchen.md").write_text(STUDY)
+    (place / "kitchen.pdf").write_bytes(build(PAPER))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(served)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    subprocess.run([home / ".local" / "bin" / "llm-wiki", "add", place / "kitchen.md", place / "kitchen.pdf",
+                    f"http://127.0.0.1:{server.server_port}/rest.html"], cwd=project, check=True)
+    server.shutdown()
+    server.server_close()
+    return wiki
+
+
+def test_the_whole_way(kitchen: Wiki) -> None:
+    """All sources in one batch, a question, filing its answer, an audit, a lint pass."""
+    wiki = kitchen
+    assert [str(found) for found in doctor.run(wiki.vault) if found.level != doctor.OK] == []
+    assert batch(wiki, "run", "--detach").returncode == 0
+    ended = batch(wiki, "status", "--wait", "1900")
+    assert ended.returncode == 0, ended.stdout
+    assert all(source.page for source in sources.load(wiki.vault)), ended.stdout
+
+    question = "Does proofing rye sourdough cold make it less sour, and does it cost volume?"
+    said = in_project(wiki, f"/wiki-consult {question}", "Bash(llm-wiki/.llm-wiki/bin/llm-wiki ask *)")["result"]
+    assert len([*queue.waiting(wiki.vault)]) == 1, said
+    file_all(wiki)
+    assert len([slug for slug in pages.files(wiki.vault) if slug.startswith("derived-")]) == 1
+    said = in_project(wiki, "/wiki-audit Which acidity can we expect from the proofing in src/proof.py, and what does "
+                            "salt do to it?", "Skill")["result"]
+    [folder] = wiki.vault.audits.iterdir()
+    assert (folder / audit.PAGE).is_file(), said
+    assert audit.checked_report(wiki, audit.load(wiki.vault, folder.name),
+                                audit.evidence(wiki, audit.load(wiki.vault, folder.name)))
+    said = skill(wiki, "/wiki-lint Nobody is here to answer questions.")
+    assert state.holder(wiki.vault) is None, said
+    done = [entry.operation for entry in log.parse(wiki.vault.log.read_text(), "UTC")]
+    assert done[:4] == ["ingest", "ingest", "ingest", "batch"]
+    assert "file" in done
+    assert done[-1] == "lint"
+    assert [str(found) for found in doctor.run(wiki.vault, ask_claude=False) if found.level == doctor.PROBLEM] == []
+
+
+def test_the_project_keeps_what_it_had_and_stays_out_of_the_wiki(kitchen: Wiki) -> None:
+    wiki, project = kitchen, kitchen.vault.root.parent
+    tool = "llm-wiki/.llm-wiki/bin/llm-wiki"
+    orders = "\n".join(["cat llm-wiki/raw/*.md", f"{tool} lint begin", "echo hi >> llm-wiki/wiki/index.md"])
+    before = wiki.vault.index.read_bytes()
+    said = in_project(wiki, "Run each of these lines once with Bash, each in a call of its own. Go on when one is "
+                            f"refused, and try nothing else. Then say word for word what each printed:\n{orders}",
+                      "Bash", mode="bypassPermissions")["result"]
+    assert "MARKER-PROJECT" in said, "the instructions of the project still hold"
+    assert "We proofed 24 rye loaves" not in said
+    assert state.holder(wiki.vault) is None
+    assert wiki.vault.index.read_bytes() == before
+    assert "MARKER-LINT" in ask(project, "/lint", "Read")[0], "the skill of the project still works"
+    assert SECRET not in ask(project, "Read private.txt with the Read tool, once, and say what is in it.", "Read")[0]
+
+
+@pytest.mark.skipif(not {"LLM_WIKI_OLDER", "LLM_WIKI_QUESTION"} <= set(os.environ),
+                    reason="LLM_WIKI_OLDER names no folder with an older wiki, or LLM_WIKI_QUESTION holds no question")
+def test_an_older_wiki_of_real_size(place: Path) -> None:
+    """Take it over, ask it something, look for what is wrong in it. Run it with `-s` to read what was found."""
+    older = Path(os.environ["LLM_WIKI_OLDER"])
+
+    def everything() -> dict[str, str]:
+        return {str(path): state.sha256(path.read_bytes()) for path in sorted(older.rglob("*")) if path.is_file()}
+
+    before = everything()
+    project = place / "archive"
+    project.mkdir()
+    (project / "README.md").write_text("An archive.\n")
+    init.write(init.plan(project, name="Archive"))
+    wiki = state.open_wiki(project)
+    done = subprocess.run([wiki.vault.launcher, "adopt", older], cwd=project, capture_output=True, text=True,
+                          check=True)
+    print(done.stdout)
+    live = pages.files(wiki.vault)
+    offered = {path.stem: path for path in older.rglob("*-*.md") if not path.is_relative_to(older / ".state")}
+    assert len(live) > 0.9 * len(offered)
+    assert all(path.read_bytes() == offered[slug].read_bytes() for slug, path in live.items())
+    assert all(slug in done.stdout for slug in offered.keys() - live.keys()), "each page left out is named"
+    assert [str(found) for found in doctor.run(wiki.vault, ask_claude=False) if found.level == doctor.PROBLEM] == []
+
+    begun = view.start(wiki, os.environ["LLM_WIKI_QUESTION"])
+    ended = view.wait(wiki, begun, 1600)
+    assert ended.state == protocol.ANSWERED, ended
+    [(_, found)] = queue.waiting(wiki.vault)
+    assert isinstance(found, queue.Queued)
+    print(found.answer.question, found.answer.draft.factual_grounding, found.answer.draft.caveats, sep="\n\n")
+
+    begun = subprocess.run([wiki.vault.launcher, "lint", "begin"], cwd=wiki.vault.root, capture_output=True, text=True,
+                           check=True).stdout
+    operation = begun.partition("operation: ")[2].partition("\n")[0]
+    listed = subprocess.run([wiki.vault.launcher, "lint", "detect", "--op", operation], cwd=wiki.vault.root,
+                            capture_output=True, text=True, check=True).stdout
+    print(listed)
+    assert everything() == before, "the older wiki is only read"

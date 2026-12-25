@@ -6,8 +6,14 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 # A git hook passes these on. The tests would then change this repo instead of their own.
 while IFS= read -r name; do unset "$name"; done < <(git rev-parse --local-env-vars)
 
-PYTHONS=(3.10 3.13)
-PARTS=6
+# CI has smaller computers, one for each Python version, and may not know the private words.
+read -r -a PYTHONS <<<"${GATE_PYTHONS:-3.10 3.13}"
+PARTS=${GATE_PARTS:-6}
+read -r -a leak_options <<<"${LEAK_OPTIONS:-}"
+if [[ ${#PYTHONS[@]} -eq 0 || ! $PARTS =~ ^[1-9][0-9]*$ ]]; then
+  echo "gate: GATE_PYTHONS and GATE_PARTS would leave out the tests" >&2
+  exit 2
+fi
 failed=()
 names=()
 pids=()
@@ -68,7 +74,7 @@ for version in "${PYTHONS[@]}"; do
   done
 done
 start "shellcheck" check_shell_scripts
-start "leak check" with_python "${PYTHONS[0]}" python scripts/leak_check.py
+start "leak check" with_python "${PYTHONS[0]}" python scripts/leak_check.py ${leak_options[@]+"${leak_options[@]}"}
 finish
 
 if ((${#failed[@]})); then

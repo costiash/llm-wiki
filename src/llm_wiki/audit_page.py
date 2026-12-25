@@ -31,7 +31,8 @@ _AT_END = re.compile(r"\s*(?:(?P<link>\[\[[^\[\]|#\n]+\]\])|(?<!`)`(?P<code>[^`\
 # Only behind the end of a sentence is it certain that a link is no part of it: `The dough needs [[page]].`
 _SENTENCE = re.compile(r"[.!?\u2026][)\]\"'\u201d\u2019*]*\s*\Z")
 _NO_END = re.compile(r"\b(?:cf|vs|etc|al|no|fig|eq|sec|ch|pp?|approx|ca|see|[a-z])\.\s*\Z", re.IGNORECASE)
-_AT_START = re.compile(r"^[ \t]*(?:(?:#{1,6}|[-*+>])[ \t]+|`{3,}.*)", re.MULTILINE)  # signs that say how a line looks
+# Signs that say how a line looks. `> 0.05` compares two numbers.
+_AT_START = re.compile(r"^[ \t]*(?:#{1,6}|[-*+]|>(?!\s*(?:[-+~\u2212\u00b1]?\.?\d|=)))[ \t]+")
 _LONG_QUESTION = 360
 _NOTHING = re.compile(r"\W*(?:none|n/a)?\W*", re.IGNORECASE)
 
@@ -56,7 +57,7 @@ def render(wiki: Wiki, audit: Audit, question: str, found: Evidence, checked: tu
         origin = "Claude wrote this from the pages of the wiki. No person has checked it" + (
             ", and nobody has checked your code." if answer.parts else ".")
     else:
-        title = "No checked answer came back"
+        title = "No answer that counts"
         none = "None of the questions has an" if asked != 1 else "The question has no"
         text = (f"<p>{none} answer that counts, so there is no report. Nothing was made up to fill the gap. Below is "
                 "what was asked, and what became of it.</p>")
@@ -158,7 +159,9 @@ def _typed(question: str) -> str:
     shown = shown.replace("<h4>", '<p class="head">').replace("</h4>", "</p>")
     if len(question) <= _LONG_QUESTION and question.count("\n") <= _LONG_QUESTION // 40:
         return f'<div class="asked"><p class="label">You asked</p><div class="flow">{shown}</div></div>'
-    plain = one_line(_AT_START.sub("", question))
+    lines = [line if code else _AT_START.sub("", line, count=1) for line, code in pages.code_parts(question)
+             if code in {"", pages.INNER}]
+    plain = one_line("\n".join(lines))
     start = plain[:_LONG_QUESTION // 2]
     if len(start) < len(plain):
         start = f"{start.rpartition(' ')[0] or start} \u2026"
@@ -226,14 +229,14 @@ def _custody(asked: int, passed: int, *, code: bool) -> str:
         "Answered": f"For {_of(passed, asked)} a Claude session read the wiki and wrote an answer.{rest}",
         "Checked": f"A second session compared {'each of these answers' if passed != 1 else 'this answer'} with "
                    "the pages it names, and found nothing wrong.",
-        "Put together": "A Claude session made the report from these answers"
+        "Put together": f"A Claude session made the report from {'these answers' if passed != 1 else 'this answer'}"
                         f"{', and read the code you named for the part about it' * code}. A program checked that "
                         "every finding links such a page, and put in all caveats itself.",
     }
+    report = "puts the answers together" if passed != 1 else "gives the answer"
     return ('<ol class="custody">' + "".join(f"<li><h3>{name}</h3><p>{text}</p></li>" for name, text in steps.items())
-            + '</ol><p class="unchecked"><strong>What nobody checked:</strong> whether the report puts the answers '
-              f"together well{', and whether your code is right' * code}. The wiki says what its sources say, and "
-              "nothing else.</p>")
+            + f'</ol><p class="unchecked"><strong>What nobody checked:</strong> whether the report {report} well'
+              f"{', and whether your code is right' * code}. The wiki says what its sources say, and nothing else.</p>")
 
 
 def _of(passed: int, asked: int) -> str:

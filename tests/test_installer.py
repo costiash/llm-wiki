@@ -229,6 +229,20 @@ def test_a_version_that_does_not_start_replaces_nothing(project: Path, clone: Pa
         assert install(project.parent, "--from", str(clone), "--yes").returncode == 0
 
 
+def test_a_change_during_the_download_stays(project: Path, clone: Path, tmp_path: Path) -> None:
+    assert install(project.parent, "--from", str(clone), "--yes").returncode == 0
+    program = tool_of(project) / "bin" / "llm-wiki"
+    git = tmp_path / "bin" / "git"
+    git.parent.mkdir(exist_ok=True)
+    git.write_text(f'#!/bin/sh\ncase "$1" in clone) echo "# mine" >>"{program}" ;; esac\n'
+                   f'exec "{shutil.which("git")}" "$@"\n')
+    git.chmod(0o755)
+    done = install(project.parent, "--from", str(clone), "--yes", PATH=f"{git.parent}:{os.environ['PATH']}")
+    assert (done.returncode, "changed" in done.stderr) == (1, True), done.stderr
+    assert program.read_text().endswith("# mine\n")
+    assert [path.name for path in tool_of(project).parent.iterdir()] == ["llm-wiki"]
+
+
 def test_the_old_version_comes_back_after_a_stop(project: Path, clone: Path, tmp_path: Path) -> None:
     assert install(project.parent, "--from", str(clone), "--yes").returncode == 0
     move = tmp_path / "bin" / "mv"

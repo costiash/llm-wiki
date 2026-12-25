@@ -161,14 +161,32 @@ def installed(project: Path) -> Wiki:
     return state.open_wiki(project)
 
 
-@pytest.fixture
-def claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
-    folder = tmp_path / "bin"
-    folder.mkdir()
+def _fake_claude(folder: Path) -> None:
     program = folder / "claude"
     command = shlex.join([sys.executable, str(Path(__file__).with_name("fake_claude.py"))])
     program.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
     program.chmod(0o755)
+
+
+@pytest.fixture(scope="session")
+def _any_claude(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    folder = tmp_path_factory.mktemp("claude")
+    _fake_claude(folder)
+    return folder
+
+
+@pytest.fixture(autouse=True)
+def _no_real_claude(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, _any_claude: Path) -> None:
+    """Offline, no test starts the real one, and none needs it to be installed."""
+    if request.node.get_closest_marker("live") is None:
+        monkeypatch.setenv("PATH", f"{_any_claude}:{os.environ['PATH']}")
+
+
+@pytest.fixture
+def claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    _fake_claude(folder)
     monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
 
     def behave(mode: str = "good", name: str = "Bread", version: str = "2.1.354 (Claude Code)") -> None:

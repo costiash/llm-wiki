@@ -21,7 +21,7 @@ _WAIT = 2.0
 def holding(lock: Path, busy: str) -> Iterator[None]:
     """Hold a lock. The system drops it when this process ends, however it ends. `busy`: what to say if it is taken."""
     lock.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o666)
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o666)  # a clone can bring a link along
     try:
         deadline = time.monotonic() + _WAIT  # somebody who looks holds it for a moment
         while True:

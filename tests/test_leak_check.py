@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -50,8 +51,10 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def run(repo: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(SCRIPT)], cwd=repo, capture_output=True, text=True, check=False)
+def run(repo: Path, *options: str, public: bool = False, branch: str = "") -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, str(SCRIPT), *options], cwd=repo, capture_output=True, text=True,
+                          check=False, env={**os.environ, "GITHUB_ACTIONS": "true" if public else "",
+                                             "GITHUB_HEAD_REF": branch})
 
 
 def test_clean_repo_passes_and_lists_identities(repo: Path) -> None:
@@ -172,3 +175,46 @@ def test_missing_empty_or_broken_word_list_fails(repo: Path, content: str | None
     result = run(repo)
     assert result.returncode == 2
     assert "word list" in result.stderr
+
+
+def test_without_the_words_it_says_so_and_finds_the_rest(repo: Path) -> None:
+    (repo / leak_check.WORDS_FILE).unlink()
+    (repo / "a.txt").write_text("secretproject\n")
+    result = run(repo, "--without-words")
+    assert result.returncode == 0
+    assert "NOT looked for" in result.stdout
+    (repo / "a.txt").write_text(HOME)
+    assert run(repo, "--without-words").returncode == 1
+
+
+def test_branches_of_the_remote_and_of_a_pull_request_count(repo: Path) -> None:
+    commit(repo, "Start")
+    assert run(repo, branch="fine").returncode == 0
+    assert "branch names" in run(repo, branch="secretproject-x").stdout
+    git(repo, "update-ref", "refs/remotes/origin/secretproject-x", "HEAD")
+    assert "branch names" in run(repo).stdout
+
+
+def test_a_file_cannot_pass_for_the_number_of_a_commit(repo: Path) -> None:
+    (repo / "x.bin").write_bytes(b"\x01" + EMAIL.encode() + b"\n")
+    git(repo, "add", ".")
+    commit(repo, "Start")
+    said = run(repo, public=True).stdout
+    assert re.search(r"^commit [0-9a-f]{4,}:", said, re.MULTILINE), said
+    assert EMAIL not in said
+
+
+@pytest.mark.parametrize("staged", [True, False])
+def test_a_public_log_shows_where_and_not_what(repo: Path, *, staged: bool) -> None:
+    (repo / leak_check.WORDS_FILE).write_text("^secret\nsecretproject$\n")
+    (repo / "a.txt").write_text(f"{EMAIL}\nsecretproject\n{HOME}\n")
+    (repo / "secretproject.txt").write_text(HOME)
+    if staged:
+        git(repo, "add", ".")
+        (repo / "secretproject.txt").write_text(EMAIL)
+    commit(repo, "secretproject")
+    result = run(repo, public=True)
+    assert result.returncode == 1
+    assert {"a.txt:1: email", "a.txt:2: private word", "a.txt:3: home path"} <= set(result.stdout.splitlines())
+    for secret in ("secretproject", EMAIL, HOME, "Test Person"):
+        assert secret not in result.stdout + result.stderr

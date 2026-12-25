@@ -175,7 +175,11 @@ main() {
   local command=$new/tool/bin/llm-wiki
   version=$("$command" --version) || die "the new version does not start here, so nothing was changed"
   if [ -z "$dry" ]; then
-    if [ -e "$target" ]; then mv -- "$target" "$new/old"; fi
+    if [ -e "$target" ]; then
+      mv -- "$target" "$new/old"
+      # Somebody could have changed something in it while the new one came.
+      is_untouched "$new/old" || die "somebody changed $target just now, so it stays as it is"
+    fi
     mv -- "$new/tool" "$target" || die "cannot write $target"
     ln -sf -- "$target/bin/llm-wiki" "$link"
     command=$target/bin/llm-wiki

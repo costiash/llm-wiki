@@ -144,11 +144,61 @@ def _undone(data: bytes, record: Mapping[str, Any]) -> bytes:
 
 
 def holds(data: bytes | None, ours: bytes) -> bool:
-    """Whether every entry of `ours` is in the settings."""
+    """Whether the settings do all that `ours` do. A person may have added tools to our hook."""
     settings = json.loads(_text(data)[0]) if data and data.strip() else {}
     return all(isinstance(there := settings.get(part), dict) and isinstance(found := there.get(key), list)
-               and all(item in found for item in items)
+               and (runs(found, items) if part == "hooks" else all(item in found for item in items))
                for part, lists in json.loads(ours).items() for key, items in lists.items())
+
+
+def is_changed(data: bytes | None, record: Mapping[str, Any]) -> bool:
+    """Whether an entry that we wrote is another one by now, or gone."""
+    return any(item not in listed(data, part, key)
+               for part, lists in record["lists"].items() for key, items in lists.items() for item in items)
+
+
+def runs(groups: list[Any], wanted: list[dict[str, Any]]) -> bool:
+    """Whether the settings start these hooks for the same tools. A person may have added more of them."""
+    there = [group for group in groups if isinstance(group, dict)]
+    return all(
+        any(isinstance(group.get("hooks"), list) and hook in group["hooks"] and _fits(group.get("matcher"), tool)
+            for group in there)
+        for part in wanted for hook in part["hooks"] for tool in part["matcher"].split("|"))
+
+
+# Claude Code reads a matcher with JavaScript. It refuses these, or finds something else.
+_NAMES = re.compile(r"[\w|, -]+")
+_ONLY_PYTHON = re.compile(r"\(\?(?!:|=|!|<[=!])|\\[AZ]|[*+?}]\+")
+
+
+def tools_in(matcher: object) -> list[str]:
+    """Return the tools that a matcher names, if it does nothing but that."""
+    if not isinstance(matcher, str) or not _NAMES.fullmatch(matcher):
+        return []
+    return [tool for tool in re.split(r"[|, ]+", matcher) if tool]
+
+
+def without_tools(matcher: object, known: set[str]) -> object:
+    """Return what a matcher finds besides these tools: `|` for nothing, and all of it if it cannot be taken apart."""
+    if not isinstance(matcher, str) or matcher in {"", "*"} or re.search(r"[(\[\\]", matcher):
+        return matcher
+    return "|".join(tool for tool in tools_in(matcher) or matcher.split("|") if tool not in known) or "|"
+
+
+def _fits(matcher: object, tool: str) -> bool:
+    """Read a matcher as Claude Code does: names, or a regular expression if there is more in it than names."""
+    if matcher is None:
+        return True
+    if not isinstance(matcher, str) or _ONLY_PYTHON.search(matcher):
+        return False
+    if matcher in {"", "*"}:
+        return True
+    if _NAMES.fullmatch(matcher):
+        return tool in tools_in(matcher)
+    try:
+        return re.search(matcher, tool) is not None
+    except re.error:
+        return False
 
 
 def claim(ours: bytes) -> dict[str, Any]:
@@ -164,14 +214,22 @@ def says_anything(data: bytes | None) -> bool:
     return full(_says(data))
 
 
-def groups_with(data: bytes | None, command: str) -> list[dict[str, Any]]:
-    """Return the groups before a tool call in which every hook runs this command."""
+def listed(data: bytes | None, part: str, key: str) -> list[Any]:
+    """Return one list of the settings, or an empty one if there is something else."""
     settings = _says(data)
-    hooks = settings.get("hooks") if isinstance(settings, dict) else None
-    groups = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
-    return [group for group in groups if isinstance(group, dict) and isinstance(group.get("hooks"), list)
-            and group["hooks"] and all(isinstance(hook, dict) and command in str(hook.get("command"))
-                                       for hook in group["hooks"])] if isinstance(groups, list) else []
+    there = settings.get(part) if isinstance(settings, dict) else None
+    found = there.get(key) if isinstance(there, dict) else None
+    return found if isinstance(found, list) else []
+
+
+def hooks_with(data: bytes | None, command: re.Pattern[str]) -> list[tuple[str, object, dict[str, Any]]]:
+    """Return each hook before a tool call whose command has this in it: the first group of the match, the matcher that
+    the hook has, and the hook."""
+    groups = [group for group in listed(data, "hooks", "PreToolUse")
+              if isinstance(group, dict) and isinstance(group.get("hooks"), list)]
+    return [(match[1], group.get("matcher"), hook) for group in groups for hook in group["hooks"]
+            if isinstance(hook, dict) and isinstance(hook.get("command"), str)
+            and (match := command.search(hook["command"]))]
 
 
 # Cutting out

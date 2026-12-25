@@ -5,6 +5,8 @@ STYLE = """
    broken one has no answer. Cobalt is the thread through the page, yellow only what to keep in mind, red only what is
    missing. A serif to read, a plain sans to find things. Only fonts the reader has: the page loads nothing. */
 /* values:start */
+@layer values, base, text, parts, wide, paper;
+@layer values {
 :root {
   color-scheme: light;
   --sheet: #fcfdff; /* what is read */
@@ -65,9 +67,8 @@ STYLE = """
     --gap: #ffab9e;
   }
 }
+}
 /* values:end */
-
-@layer base, text, parts, wide, paper;
 
 @layer base {
   *, ::before, ::after { box-sizing: border-box; margin: 0; }
@@ -248,7 +249,7 @@ STYLE = """
       --size-title: clamp(1.75rem, min(2.8vw, 5.2vh), 3.25rem); }
     main { display: grid; grid-template-columns: var(--left) minmax(0, 1fr); }
     .side { display: flex; flex-direction: column; justify-content: space-between; position: sticky; top: 0;
-      align-self: start; height: 100vh; overflow: auto; overscroll-behavior: contain; }
+      align-self: start; height: 100vh; height: 100dvh; overflow: auto; }
     .claim { padding: var(--f) var(--edge) 0; }
     .proof { padding: var(--g) var(--edge) var(--h); }
     .way { position: static; border: 0; padding: var(--f) var(--edge); overflow: visible; }
@@ -283,7 +284,7 @@ STYLE = """
     .claim, .proof { background: none; padding: 0; }
     .proof { padding-top: var(--e); }
     .proof > * { max-width: none; }
-    .way, .skip, .asked .start { display: none; }
+    .way, .skip { display: none; }
     .chain i, .custody li::before, .proof .care { print-color-adjust: exact; }
     .sources li { background: none; border: var(--hair) solid var(--line); }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -293,8 +294,11 @@ STYLE = """
     .rows > li { padding-block: var(--c); }
     .rows > li, .custody li, .sources li { break-inside: avoid; }
     h1, h2, h3, h4, .about, summary { break-after: avoid; }
-    details::details-content { content-visibility: visible; display: block; }
-    .state::after, .asked summary .label::after { display: none; }
+    /* An older browser cannot open them on paper, and there the signs that something is folded have to stay. */
+    @supports selector(details::details-content) {
+      details::details-content { content-visibility: visible; display: block; }
+      .asked .start, .state::after, .asked summary .label::after { display: none; }
+    }
   }
 }
 """

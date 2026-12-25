@@ -253,6 +253,9 @@ def take(wiki: Wiki, found: Found) -> None:
     half = vault.raw / ".adopting"  # so that a file in raw/ is whole, also after a kill
     with tx.writing(vault) as writer:
         _refuse_used(vault)
+        for name in found.files:
+            if link := tx.link_on_the_way(vault, vault.root / name):
+                raise RefusedError(f"{link} is a link to another folder; nothing was changed")
         half.unlink(missing_ok=True)
         try:
             for row in found.rows:
@@ -288,7 +291,10 @@ def _changes(wiki: Wiki, found: Found) -> Changes:
     live = {path: state.read_bytes(path) for path in (vault.index, vault.log, vault.sources_ledger, vault.pages_ledger)}
     entry = log.Entry("adopt", f"{len(found.pages)} pages, {len(found.rows)} sources",
                       [f"Left out: {', '.join(sorted(found.refused))}"] if found.refused else [])
-    before = found.log.decode("utf-8") if found.log is not None else (live[vault.log] or b"").decode("utf-8")
+    before = (live[vault.log] or b"").decode("utf-8")
+    if found.log is not None:
+        mine = before.removeprefix(log.TITLE).strip()  # a note that somebody wrote there already
+        before = found.log.decode("utf-8") + (f"\n{mine}\n" if mine else "")
     after = {
         vault.index: index.render(found.pages, wiki.schema).encode(),
         vault.log: log.append(before, entry, wiki.now()).encode(),

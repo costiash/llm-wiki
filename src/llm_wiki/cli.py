@@ -460,7 +460,7 @@ def _audit_render(options: argparse.Namespace) -> None:
         state.replace_file(this.folder / audit.WHOLE_ANSWER, text.encode())
         print(f"report: {this.folder / audit.WHOLE_REPORT}")
     else:
-        text = "No checked answer came back.\n\n" + "".join(
+        text = "There is no answer that counts.\n\n" + "".join(
             f"- {each.question}: {each.why}\n" for each in found.left_out)
     state.replace_file(this.folder / audit.PAGE, audit_page.render(wiki, this, question, found, checked).encode())
     print(f"page: {this.folder / audit.PAGE}\n\n{text}", end="")
