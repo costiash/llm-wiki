@@ -11,4 +11,5 @@ The first version. It can:
 - answer questions from the project (`/wiki-consult`, `/wiki-audit`), with a second session that checks each answer, and inside the wiki (`/wiki-query`), where an answer is checked when it is filed
 - file checked answers (`/wiki-file-reviewed`), and find and repair what went wrong over time (`/wiki-lint`)
 - tell how a page came to be, step by step (`history`), and who works on the wiki right now (`locks`)
+- keep Claude sessions from changing the wiki past the tool, and tell you after a shell command if something did
 - take over the pages of an older wiki (`adopt`)

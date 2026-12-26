@@ -24,6 +24,7 @@ from llm_wiki.install.align import Proposal
 from llm_wiki.install.files import Installation
 from llm_wiki.install.project import Side
 from llm_wiki.paths import Vault, find_vault
+from llm_wiki.watch import EVENTS
 
 DEFAULT_FOLDER = "llm-wiki"
 NEW = ".llm-wiki-new-"  # the start of the name of the folder where the files are made
@@ -65,6 +66,8 @@ class Plan:
         lines += [f"    permissions.deny: {rule}" for rule in added["permissions"]["deny"]]
         lines += [f"    hooks.PreToolUse: `llm-wiki guard`, before {group['matcher'].replace('|', ', ')}"
                   for group in added["hooks"]["PreToolUse"]]
+        lines += [f"    hooks.{event}: `llm-wiki guard --after`, after {group['matcher'].replace('|', ', ')}"
+                  for event in EVENTS for group in added["hooks"][event]]
         return lines + gone
 
 
@@ -159,7 +162,9 @@ def write(plan: Plan) -> None:
         try:
             new.rename(plan.vault)  # onto nothing, or onto an empty folder
             with tx.writing(Vault(plan.vault)) as writer:
-                writer.apply(plan.side.changes, custody.step("init", f"llm-wiki {__version__}", "made", plan.now))
+                writer.apply(plan.side.changes, custody.step(
+                    "init", f"llm-wiki {__version__}", "made", plan.now,
+                    files={path: (None, state.sha256(data)) for path, data in plan.installation.vault.items()}))
         except BaseException as error:
             if not new.exists():  # so it was moved, even if the interrupt came right behind that
                 project_side.take_back(plan.project, plan.side)

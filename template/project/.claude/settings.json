@@ -34,6 +34,30 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "tool=\"$CLAUDE_PROJECT_DIR\"/{{command}}; \"$tool\" guard --after 2>/dev/null || :",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "tool=\"$CLAUDE_PROJECT_DIR\"/{{command}}; \"$tool\" guard --after 2>/dev/null || :",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

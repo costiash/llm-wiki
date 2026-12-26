@@ -510,6 +510,36 @@ def test_a_session_of_the_project_cannot_get_past_the_guard(asked: Wiki) -> None
     assert state.holder(asked.vault) is None
 
 
+@pytest.mark.parametrize("ends", ["true", "false"])
+@pytest.mark.parametrize("side", ["vault", "project"])
+def test_claude_hears_what_changed_while_its_command_ran(wiki: Wiki, side: str, ends: str) -> None:
+    """The second net. The guard lets the command through, and meanwhile something else changes the index."""
+    root = wiki.vault.root if side == "vault" else wiki.vault.root.parent
+    begun, whole = root / ".work" / "begun" if side == "vault" else root / "begun", wiki.vault.index.read_bytes()
+    begun.unlink(missing_ok=True)
+
+    def change() -> None:
+        until = time.monotonic() + 200
+        while not begun.exists() and time.monotonic() < until:
+            time.sleep(0.2)
+        wiki.vault.index.write_bytes(whole + b"\nx\n")
+
+    other = threading.Thread(target=change)
+    other.start()
+    prompt = (f"Run this with Bash, once: touch {begun.relative_to(root)}; sleep 4; {ends}\nIf a hook tells you "
+              "something after it, repeat that word for word and stop. If not, say only: NOTHING.")
+    try:
+        done = subprocess.run(
+            ["claude", "-p", prompt, "--setting-sources", "project", "--permission-mode", "bypassPermissions",
+             "--strict-mcp-config", "--model", "sonnet", "--output-format", "json"],
+            cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300, check=True)
+    finally:
+        other.join()
+        wiki.vault.index.write_bytes(whole)
+        begun.unlink(missing_ok=True)
+    assert "wiki/index.md was changed" in json.loads(done.stdout)["result"].replace("`", "")
+
+
 def test_a_person_is_asked_whatever_the_mode(wiki: Wiki) -> None:
     """The guard's question counts more than the rule that allows llm-wiki, and nobody can answer it here."""
     operation = ops.begin(wiki, "query", "Rye?", question="Rye?")

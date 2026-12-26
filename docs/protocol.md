@@ -23,6 +23,7 @@ A wiki is worked on by several programs at once: a Claude session that writes dr
 | The driver of a batch | the system, which drops its lock when it ends | the lock | the next `batch run` stops what it left running, writes its log entry, and goes on |
 | An operation in a chat | the person; `status` shows it | - | it stays open with its drafts until a person uses `op abandon` |
 | A write | the next command that writes | - | undone, or finished if it was already committed |
+| A shell command in a session of the wiki or of the project | `llm-wiki guard` before it, `llm-wiki guard --after` after it | - | what was changed past the tool is said to the person and to Claude, and nothing is put back. More below, under the chain of custody |
 | An install, an upgrade or an uninstall | the next command that writes | - | it is one write, also for the files in the project's `.claude/`, so it is undone like any other. `init` puts the whole wiki in its place first; if it is cut off before the project's side, `doctor` says so and `llm-wiki upgrade` adds it |
 | Taking over an older wiki | `status`, `doctor` or the same `adopt` again | - | the files of the sources come first, each one whole, then the pages and all records in one write. Cut off in between, the same `adopt` goes on: it takes the files that are there already and are the right ones |
 
@@ -90,6 +91,23 @@ Every step that changes the wiki adds one line to `.custody/ops.jsonl`: a new so
 The folder is closed for sessions of the project, like `raw/`: it holds what sessions found in drafts, and quotes from the sources. Git keeps it, so the tool takes out where on a computer the wiki is.
 
 The model of a verifier is the one that its session named. In a chat the tool cannot know which model wrote the drafts, and in a batch it knows the name in the settings. All this finds mistakes. Somebody who writes all lines anew can make a chain that holds.
+
+### The look after each command
+
+The guard reads a command before it runs, and can be wrong about it. So after each one, also one that failed, a second hook looks what is there. For each session, and each agent in it, it keeps the size and times of the files that only the tool writes, in `wiki/.state/seen/`, which is about this computer only and not in git. Where they are the same as after the last command of this session, only the chain itself is read. Where they differ, one rule holds: the chain, as it is now, says which files there have to be and with which hash. Files from before there was a chain go by the lists of pages, sources and managed files. The index, the log and those lists are in no list, so in a wiki that is older than its chain only their size and time count until the tool writes them again.
+
+So nobody hears about what the tool did. If git moved files and chain together to another step, that is said in one sentence, and the files that this step wants to be different are compared with it. While git is in the middle of a merge or a rebase that touches the wiki, that is said once, and nothing is compared until it is solved and committed. In `.custody/ops.jsonl` all lines of both sides have to stay, one side after the other, and in `wiki/.state/history.json` the end of one of them. What is in a file that both sides changed, such as the index, the log and the lists, may be in neither chain. Such files are named in one sentence, without an alarm, and what is in them then counts as right. If a command deleted the notes of its session, as `git clean` does, that is said, and everything is compared.
+
+- **It cannot tell who did it**: the command, a person with an editor, or another program at the same time. It says so.
+- **It can be late.** While a write is under way, or if there is too much to read in 3 seconds, what is left waits for the look after the next command. A command that is stopped with Esc has no look; the next one finds it. If a write was cut off, that is said once, and nothing is compared until it is undone.
+- **Not in sessions that the tool starts**, such as the author in a batch: nobody would hear it, and those can only run `llm-wiki` anyway. What a person changes meanwhile is in `llm-wiki status`.
+- **It begins anew** with a new session, after two days without a command, and if somebody deletes the notes between two commands. What was changed before that is in `llm-wiki status` and `llm-wiki doctor`.
+- **A command in the background** has its look when it starts. What it does later is found after the next command.
+- **A slow disk**: if the names in `raw/` take more than 2 seconds, `raw/` is not watched in that session. That is said once.
+- **What a person changed on one branch only** is said once in a session when git switches to that branch. After a reset or a stash on the same branch it can be said again. If a person had changed a page by hand on one side of a merge, the merge can look like such a change. And what somebody changes in the very command that ends a merge can pass as a part of it.
+- **If nothing can be written in `wiki/.state/seen/`**, as on a full disk, a new session has no look and nobody hears it. `llm-wiki doctor` says it if the folder is a link or belongs to somebody else.
+- **An older checkout**, from before the wiki had a chain, looks as if the chain was deleted, and is said to be.
+- **Not looked at**: drafts and everything else in `.work/`, the queue in `wiki/.state/queue/`, the lock of an operation, `CHARTER.md`, `guidance/` and `llm-wiki.yaml`, which people change by hand, files of people in `raw/` and in the wiki's `.claude/`, files in `wiki/` that are no Markdown, and the project's own `.claude/`, which `llm-wiki doctor` checks.
 
 ## When Claude cannot be reached
 

@@ -498,7 +498,7 @@ def _queue_drop(options: argparse.Namespace) -> None:
 
 
 def _guard(options: argparse.Namespace) -> int:
-    return hook.run(project=options.project)
+    return hook.after() if options.after else hook.run(project=options.project)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -696,8 +696,12 @@ def _commands(parser: argparse.ArgumentParser) -> None:
     command("checkpoint", _checkpoint, "say whether the pages still read as neutral").add_argument(
         "--affirmed", choices=["yes", "no"], required=True,
         help="a reader who does not know the focus question cannot guess it from the pages about the sources")
-    command("guard", _guard, "answer the hook of Claude Code; nothing for people").add_argument(
-        "--project", action="store_true", help="for a session of the project around the wiki")
+    _guard_options(command("guard", _guard, "answer the hooks of Claude Code; nothing for people"))
+
+
+def _guard_options(guard: argparse.ArgumentParser) -> None:
+    guard.add_argument("--project", action="store_true", help="for a session of the project around the wiki")
+    guard.add_argument("--after", action="store_true", help="look what the command that just ran has changed")
 
 
 def main(arguments: Sequence[str] | None = None, *, is_program: bool = False) -> int:

@@ -15,6 +15,7 @@ from llm_wiki.errors import WikiError
 from llm_wiki.install import bundle
 from llm_wiki.paths import CONFIG_NAME, PROGRAM, TOOL_FOLDER
 from llm_wiki.state import dump_json, sha256
+from llm_wiki.watch import EVENTS
 
 TEMPLATES = Path(__file__).resolve().parents[3] / "template"
 LAUNCHER = f"{TOOL_FOLDER}/bin/llm-wiki"
@@ -109,6 +110,7 @@ def record(made: Installation, more: Mapping[str, object]) -> bytes:
         # What must stay in the settings files, so that doctor sees when a rule is gone.
         "deny": {side: settings["permissions"]["deny"] for side, settings in ours.items()},
         "guard": {side: settings["hooks"]["PreToolUse"] for side, settings in ours.items()},
+        "after": {side: {event: settings["hooks"][event] for event in EVENTS} for side, settings in ours.items()},
         "guidance": sorted(path for path in made.vault if path.startswith("guidance/")),
         **more,
     })

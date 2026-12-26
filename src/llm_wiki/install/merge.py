@@ -13,7 +13,9 @@ from typing import Any, NamedTuple
 
 from llm_wiki.errors import RefusedError
 from llm_wiki.state import sha256
+from llm_wiki.watch import EVENTS
 
+HOOKS = ("PreToolUse", *EVENTS)  # where we have one
 Lists = Mapping[str, Mapping[str, list[Any]]]  # such as {"permissions": {"deny": [...]}}
 _SPACE = re.compile(r"[ \t\r\n]*")
 
@@ -222,10 +224,10 @@ def listed(data: bytes | None, part: str, key: str) -> list[Any]:
     return found if isinstance(found, list) else []
 
 
-def hooks_with(data: bytes | None, command: re.Pattern[str]) -> list[tuple[str, object, dict[str, Any]]]:
-    """Return each hook before a tool call whose command has this in it: the first group of the match, the matcher that
-    the hook has, and the hook."""
-    groups = [group for group in listed(data, "hooks", "PreToolUse")
+def hooks_with(data: bytes | None, event: str, command: re.Pattern[str]) -> list[tuple[str, object, dict[str, Any]]]:
+    """Return each hook for this event whose command has this in it: the first group of the match, the matcher that the
+    hook has, and the hook."""
+    groups = [group for group in listed(data, "hooks", event)
               if isinstance(group, dict) and isinstance(group.get("hooks"), list)]
     return [(match[1], group.get("matcher"), hook) for group in groups for hook in group["hooks"]
             if isinstance(hook, dict) and isinstance(hook.get("command"), str)

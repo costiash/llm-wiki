@@ -48,8 +48,8 @@ class Finding:
 def run(vault: Vault, *, ask_claude: bool = True) -> Iterator[Finding]:
     """Yield the findings one by one, because the last check takes a while."""
     checks: list[Callable[[Wiki], Iterator[Finding]]] = [
-        _versions, _readers, _parts, _installed, _rules, _agents, _guard, _hooks, _project_side, _pages, _raw, _history,
-        _baseline, _open_work, _sandbox,
+        _versions, _readers, _parts, _installed, _rules, _agents, _guard, _after, _hooks, _project_side, _pages, _raw,
+        _history, _baseline, _open_work, _sandbox,
     ]
     try:
         wiki = Wiki(vault, config.load(vault.config))
@@ -180,6 +180,37 @@ def _guard(wiki: Wiki, sides: Collection[str] = ("vault", "project")) -> Iterato
             yield Finding(PROBLEM, f"the guard does not work, so a session in the wiki cannot run a command: {said}"
                           if side == "vault" else
                           f"the guard does not work for sessions of the project, so they can change the wiki: {said}")
+
+
+def _after(wiki: Wiki) -> Iterator[Finding]:
+    """Check the second net: that the settings have the look after each command, and that it runs."""
+    record = _record(wiki)
+    if not isinstance(record.get("after"), dict):
+        yield Finding(PROBLEM, f"nothing looks after a command whether it changed the wiki. {_REPAIR}")
+        return
+    for side, events in record["after"].items():
+        root = wiki.vault.root if side == "vault" else wiki.vault.root.parent
+        if not (root / files.SETTINGS).exists():
+            continue  # _rules says so
+        hooks = _part(_json(root / files.SETTINGS), "hooks", dict)
+        if gone := [event for event, groups in events.items() if not merge.runs(_part(hooks, event, list), groups)]:
+            yield Finding(PROBLEM, f"{root / files.SETTINGS} no longer runs `llm-wiki guard --after` after every "
+                                   f"command ({', '.join(gone)}). " + (_REPAIR if side == "project" else
+                                   f"`llm-wiki upgrade` puts the file of this version beside it, as {files.SETTINGS}"
+                                   ".new: take the hooks over from there"))
+            continue
+        commands = {hook["command"] for groups in events.values() for group in groups for hook in group["hooks"]}
+        for command in sorted(commands):
+            done = subprocess.run(["/bin/sh", "-c", command], input='{"hook_event_name": "doctor"}', cwd=root,
+                                  capture_output=True, text=True, timeout=GUARD_SECONDS, check=False,
+                                  env={**os.environ, "CLAUDE_PROJECT_DIR": str(root)})
+            if done.stdout.strip() == "{}":
+                yield Finding(OK, "after each command it looks whether the wiki is as the tool left it"
+                              if side == "vault" else "and the same in a session of the project")
+            else:
+                yield Finding(PROBLEM, "the look after each command does not work"
+                              f"{' in sessions of the project' * (side == 'project')}: "
+                              f"{one_line(done.stdout)[:300] or 'it said nothing'}")
 
 
 def _hooks(wiki: Wiki) -> Iterator[Finding]:

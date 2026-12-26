@@ -18,6 +18,7 @@ from llm_wiki.install import merge
 from llm_wiki.install.files import LAUNCHER, RULE, SETTINGS, Installation
 from llm_wiki.paths import CONFIG_NAME, TOOL_FOLDER, Vault
 from llm_wiki.tx import Change, Changes
+from llm_wiki.watch import EVENTS
 
 _OPT_OUT = "`llm-wiki init --vault-only` makes a wiki that leaves the project alone"
 _NO_LINK = "Nothing was changed. Put a real one in its place first"
@@ -76,32 +77,39 @@ def claim(
               for rule in json.loads(ours)["permissions"]["deny"]}
     rules = [rule for rule in merge.listed(now, "permissions", "deny")
              if isinstance(rule, str) and rule in wanted and rule not in known]
-    known = [hook for group in claimed["lists"].get("hooks", {}).get("PreToolUse", []) for hook in group["hooks"]]
-    groups = [{"hooks": [hook]} for name, _, hook in merge.hooks_with(now, _OUR_HOOK)
-              if name in names and hook not in known]
-    for part, key, more in (("permissions", "deny", rules), ("hooks", "PreToolUse", groups)):
+    found: list[tuple[str, str, list[Any]]] = [("permissions", "deny", rules)]
+    for event in merge.HOOKS:
+        known = [hook for group in claimed["lists"].get("hooks", {}).get(event, []) for hook in group["hooks"]]
+        there = [hook for name, _, hook in merge.hooks_with(now, event, _OUR_HOOK) if name in names]
+        found.append(("hooks", event, [{"hooks": [hook]} for hook in there if hook not in known]))
+        is_told = event in (record or {}).get("lists", {}).get("hooks", {})
+        if there and event in EVENTS and not is_told:  # few have a list for these without us, so it goes if empty
+            claimed["made"].append(f"hooks.{event}")
+    for part, key, more in found:
         if more:
             claimed["lists"].setdefault(part, {}).setdefault(key, []).extend(more)
     return claimed
 
 
-def with_more_tools(vault: Vault, now: bytes | None, ours: bytes, before: list[Any]) -> bytes:
-    """Return our entries, and the hook once more for all that a person had it run for besides. `before`: our hooks as
-    we wrote them."""
+def with_more_tools(vault: Vault, now: bytes | None, ours: bytes, before: Mapping[str, Any]) -> bytes:
+    """Return our entries, and each hook once more for all that a person had it run for besides. `before`: our hooks as
+    we wrote them, for each event."""
     settings = json.loads(ours)
-    groups = settings["hooks"]["PreToolUse"]
-    whole = [group.get("matcher") for group in [*before, *groups] if isinstance(group, dict)]
-    known = {tool for matcher in whole for tool in str(matcher).split("|")}
-    names = {*_gone(vault, now), vault.root.name}
-    more: list[object] = []
-    for name, matcher, _ in merge.hooks_with(now, _OUR_HOOK):
-        left = merge.without_tools(matcher, known)
-        if name in names and matcher not in whole and left not in ("|", *more):
-            more.append(left)
-    if not more:
-        return ours
-    groups += [{**({} if matcher is None else {"matcher": matcher}), "hooks": groups[0]["hooks"]} for matcher in more]
-    return (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode()
+    names, is_same = {*_gone(vault, now), vault.root.name}, True
+    for event in merge.HOOKS:
+        groups, old = settings["hooks"][event], before.get(event)
+        whole = [group.get("matcher") for group in [*(old if isinstance(old, list) else []), *groups]
+                 if isinstance(group, dict)]
+        known = {tool for matcher in whole for tool in str(matcher).split("|")}
+        more: list[object] = []
+        for name, matcher, _ in merge.hooks_with(now, event, _OUR_HOOK):
+            left = merge.without_tools(matcher, known)
+            if name in names and matcher not in whole and left not in ("|", *more):
+                more.append(left)
+        groups += [{**({} if matcher is None else {"matcher": matcher}), "hooks": groups[0]["hooks"]}
+                   for matcher in more]
+        is_same = is_same and not more
+    return ours if is_same else (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode()
 
 
 def _gone(vault: Vault, now: bytes | None) -> set[str]:
@@ -123,9 +131,13 @@ def folder_in(rule: object) -> str | None:
 
 def _named(settings: bytes | None) -> set[str]:
     """Return the folders of the wikis that the settings have entries for."""
-    names = {name for name, _, _ in merge.hooks_with(settings, _OUR_HOOK)}
-    return names | {str(folder_in(rule)) for rule in merge.listed(settings, "permissions", "deny")
+    return _hooked(settings) | {str(folder_in(rule)) for rule in merge.listed(settings, "permissions", "deny")
                     if rule == f"Edit(/{folder_in(rule)}/{TOOL_FOLDER}/**)"}
+
+
+def _hooked(settings: bytes | None) -> set[str]:
+    """Return the folders of the wikis whose hooks the settings have. A rule can also be from a person."""
+    return {name for event in merge.HOOKS for name, _, _ in merge.hooks_with(settings, event, _OUR_HOOK)}
 
 
 def refuse_second(vault: Vault) -> None:
@@ -174,7 +186,8 @@ def is_set_up(project: Path, made: Installation) -> bool:
     """Whether something of ours is in the project already."""
     settings = state.read_bytes(project / SETTINGS) if (project / SETTINGS).is_file() else None
     try:
-        return (project / RULE).exists() or merge.holds(settings, made.project[SETTINGS])
+        ours = made.project[SETTINGS]
+        return ((project / RULE).exists() or merge.holds(settings, ours) or bool(_hooked(settings) & _hooked(ours)))
     except (RefusedError, ValueError):  # in a form that we never write to, or a name that fits into no settings
         return False
 

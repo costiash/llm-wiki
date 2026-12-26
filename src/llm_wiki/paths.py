@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -115,6 +116,14 @@ class Vault:
     @property
     def guidance_ledger(self) -> Path:
         return self.state / "guidance.json"
+
+    @property
+    def seen(self) -> Path:
+        """What each session saw after its last command. That is about this computer only, so git ignores it."""
+        return self.state / "seen"
+
+    def seen_by(self, session: str) -> Path:
+        return self.seen / f"{hashlib.sha256(session.encode('utf-8', 'replace')).hexdigest()[:16]}.json"
 
     @property
     def queue(self) -> Path:

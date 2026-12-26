@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from llm_wiki import __version__, clock, custody, state, tx
+from llm_wiki import __version__, clock, custody, state, tx, watch
 from llm_wiki.errors import RefusedError
 from llm_wiki.install import project as project_side
 from llm_wiki.install import upgrade
@@ -111,6 +111,7 @@ def run(planned: Plan) -> None:
         # Refuses if a file is different by now. The time is that of this machine: the settings can be damaged.
         writer.apply(planned.changes, custody.step("uninstall", f"llm-wiki {__version__}", "done",
                                                    clock.now(clock.LOCAL)))
+    watch.forget(vault)
     inside = {folder for path in planned.changes if path.is_relative_to(vault.root)
               for folder in path.relative_to(vault.root).parents if str(folder) != "."}
     project_side.drop_folders(vault.root, [str(folder) for folder in inside])

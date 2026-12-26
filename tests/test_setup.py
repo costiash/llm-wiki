@@ -160,8 +160,9 @@ def test_only_the_listed_entries_are_added(shop: Path) -> None:
     plan = init.plan(shop)
     init.write(plan)
     diff = git(shop, "diff").splitlines()
-    assert not [line for line in diff if line.startswith("-") and not line.startswith("---")
-                and "Read(./.env)" not in line and "./check.sh" not in line]
+    old_lines = [line[1:] for line in diff if line.startswith("-") and not line.startswith("---")]
+    assert old_lines
+    assert all(f"+{line}," in diff for line in old_lines), "nothing but a comma behind it"
     now = json.loads((shop / files.SETTINGS).read_text())
     ours, old = json.loads(OURS), json.loads(SETTINGS)
     assert now["permissions"]["deny"] == [*old["permissions"]["deny"], *ours["permissions"]["deny"]]
@@ -1628,9 +1629,9 @@ def test_a_matcher_of_ours_that_is_a_pattern_does_not_pile_up(shop: Path) -> Non
     group = ours["hooks"]["PreToolUse"][0]
     group["matcher"] += "|mcp__(a|b)__.*"
     wiki = setup(shop)
-    now = (shop / files.SETTINGS).read_text().replace('|Monitor"', '|Monitor|mcp__(a|b)__.*"').encode()
+    now = (shop / files.SETTINGS).read_text().replace('|Bash|Monitor"', '|Bash|Monitor|mcp__(a|b)__.*"').encode()
     new = json.dumps(ours).encode()
-    assert project_side.with_more_tools(wiki.vault, now, new, [group]) == new
+    assert project_side.with_more_tools(wiki.vault, now, new, {"PreToolUse": [group]}) == new
 
 
 @pytest.mark.parametrize("place", ['"$CLAUDE_PROJECT_DIR"/packages/a/llm-wiki', "/srv/llm-wiki"])

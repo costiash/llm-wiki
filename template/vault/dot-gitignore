@@ -1,6 +1,7 @@
 # Working state
 /wiki/.state/op-lock.json
 /wiki/.state/ledger.lock
+/wiki/.state/seen/
 /wiki/.state/tx/
 /wiki/.state/queue/
 /wiki/.state/.*.tmp

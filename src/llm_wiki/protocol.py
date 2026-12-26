@@ -9,6 +9,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+# Every program below a session that the tool started has the ids of the sessions above it in this variable, the
+# innermost last. So it can be found when the session itself is gone, and an operation knows which session began it.
+MARK = "LLM_WIKI_SESSIONS"
+
 
 class ProtocolError(Exception):
     """A step that must not follow the last one. That is a bug, not something a person did."""

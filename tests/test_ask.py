@@ -6,11 +6,13 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
 import time
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -390,12 +392,14 @@ def cli(wiki: Wiki, *arguments: str, question: str | None = None) -> tuple[int, 
         "text": done.stdout, "error": done.stderr}
 
 
-def test_a_question_goes_all_the_way(wiki: Wiki, play: Behave) -> None:
-    play([gives(ANSWER, run="sleep 1")])
+def test_a_question_goes_all_the_way(wiki: Wiki, play: Behave, tmp_path: Path) -> None:
+    go_on = tmp_path / "go-on"
+    play([gives(ANSWER, run=f"until [ -e {shlex.quote(str(go_on))} ]; do sleep 0.05; done")])
     code, begun = cli(wiki, "ask", "start", question=QUESTION)
     assert code == 0
     code, said = cli(wiki, "ask", "wait", begun["ask"], "--seconds", "0")
     assert (code, set(said)) == (75, {"ask", "state", "question", "signs"})
+    go_on.touch()
     code, said = cli(wiki, "ask", "wait", begun["ask"])
     assert (code, said["state"]) == (0, protocol.ANSWERED), said
     assert cli(wiki, "ask", "show", begun["ask"]) == (0, said)

@@ -24,9 +24,7 @@ _REST_SECONDS = 1
 _SIGNS_EVERY = 2.0
 # How long a session may take to end after it gave its result.
 _AFTER_RESULT = 30.0
-# Every program below a session has the ids of the sessions above it in this variable, the innermost last. So it can be
-# found when the session itself is gone, and an operation knows which session began it.
-MARK = "LLM_WIKI_SESSIONS"
+MARK = protocol.MARK
 _PROC = Path("/proc")
 _LIMIT = re.compile(r"hit your .{0,40}limit|usage limit|spend limit|out of usage credits|credit balance", re.IGNORECASE)
 _NO_ACCESS = {"authentication_failed", "oauth_org_not_allowed", "account_on_hold", "billing_error", "model_not_found",

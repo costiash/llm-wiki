@@ -1325,3 +1325,17 @@ def test_a_deep_pattern_that_finds_too_many_files(vault: Vault, monkeypatch: pyt
     for command, stops in (("for f in {around}/many/**/*; do cp $f ${f//n/a}; done", True),
                            ("sed -i s/a/b/ {around}/many/**/*", True), ("wc -l {around}/many/**/*", False)):
         assert (decide(vault, command=filled(vault, command)) is not None) == stops, command
+
+
+def test_a_script_that_is_given_up_leaves_no_trace_in_the_judge(vault: Vault, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The count of places where an error does not stop a shell has to come back, however such a place ends."""
+    judge = guard._Judge(vault, str(vault.root), project=False)  # noqa: SLF001 - nothing outside shows the count
+
+    def give_up(*_: object) -> None:
+        raise RuntimeError("given up")
+
+    before = judge.lenient
+    monkeypatch.setattr(judge, "_whole", give_up)
+    with pytest.raises(RuntimeError, match="given up"):
+        judge.command("echo $(true)")
+    assert judge.lenient == before

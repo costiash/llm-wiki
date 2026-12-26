@@ -156,7 +156,8 @@ def _is_whole(merged: Mapping[str, Any]) -> bool:
     kinds = {"new": bool, "edits": list, "made": list, "lists": dict}
     return (all(isinstance(merged.get(name), kind) for name, kind in kinds.items())
             and {"before", "after"} <= set(merged)
-            and all(name in ("permissions", "permissions.deny", "hooks", "hooks.PreToolUse") for name in merged["made"])
+            and all(name in ("permissions", "permissions.deny", "hooks", *(f"hooks.{event}" for event in merge.HOOKS))
+                    for name in merged["made"])
             and all(isinstance(edit, list) and [type(part) for part in edit] == [int, str] for edit in merged["edits"])
             and all(isinstance(lists, dict) and all(isinstance(items, list) for items in lists.values())
                     for lists in merged["lists"].values()))
@@ -170,7 +171,8 @@ def _names_only_ours(vault: Vault, record: Mapping[str, Any]) -> bool:
     return (all(_OURS.fullmatch(name) and ".." not in name.split("/") for name in in_wiki)
             and all(_OURS_IN_PROJECT.fullmatch(name) and ".." not in name.split("/") for name in in_project)
             and all(name.startswith(".claude/") and ".." not in name.split("/") for name in folders)
-            and all(_is_our_entry(vault, item) for lists in record["merged"].get("lists", {}).values()
+            and all(_is_our_entry(vault, item) and isinstance(item, str) == (part == "permissions")
+                    for part, lists in record["merged"].get("lists", {}).items()
                     for items in lists.values() for item in items))
 
 
@@ -296,8 +298,7 @@ def _project_side(plan: _Plan, made: Installation) -> dict[str, Any]:
             and project_side.has_entries(project, now, ours)):
         return {"merged": claimed, "folders": folders}  # all of it is there, and a person may have added to it
     without = project_side.take_out(project, now, claimed)
-    guard = old["guard"].get("project") if isinstance(old.get("guard"), dict) else None
-    wider = project_side.with_more_tools(vault, now, ours, guard if isinstance(guard, list) else [])
+    wider = project_side.with_more_tools(vault, now, ours, _our_hooks(old))
     merged = project_side.add_entries(project, without, wider)
     copy = project_side.backup(vault, now)
     if merged.data != now:
@@ -325,9 +326,16 @@ def all_ours(vault: Vault, now: bytes | None, record: dict[str, Any]) -> dict[st
 
 
 def same_entries(old: Mapping[str, Any], ours: bytes) -> bool:
-    settings, before = json.loads(ours), [old.get(name) for name in ("deny", "guard")]
-    now = [settings["permissions"]["deny"], settings["hooks"]["PreToolUse"]]
-    return [lists.get("project") if isinstance(lists, dict) else None for lists in before] == now
+    settings, rules = json.loads(ours), old.get("deny")
+    return (isinstance(rules, dict) and rules.get("project") == settings["permissions"]["deny"]
+            and _our_hooks(old) == settings["hooks"])
+
+
+def _our_hooks(old: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the hooks for the project that installed.json knows, for each event."""
+    guard, after = (part.get("project") if isinstance(part := old.get(name), dict) else None
+                    for name in ("guard", "after"))
+    return {"PreToolUse": guard, **(after if isinstance(after, dict) else {})}
 
 
 def as_written(data: bytes) -> bytes:
