@@ -47,8 +47,8 @@ def expected(here: str, place: str, name: str, options: list[str]) -> set[str]:
             and search.finds(file[len(front):], os.path.relpath(start, here or "."))}
 
 
-def compare(tree: Path, name: str, choices: list[list[str]], *, in_doubt: str) -> None:
-    """Compare them. A pattern with `in_doubt` in it may show less than the guard thinks, but never more."""
+def compare(tree: Path, name: str, choices: list[list[str]], *, in_doubt: tuple[str, ...]) -> None:
+    """Compare them. A pattern with one of `in_doubt` in it may show less than the guard thinks, but never more."""
     missed, too_many = [], []
     assert shown(tree, "", [name, *(["-r"] if name == "grep" else []), "-l", "rye", "."]), "it does find something"
     for (here, place), options in itertools.product(PLACES, choices):
@@ -56,7 +56,7 @@ def compare(tree: Path, name: str, choices: list[list[str]], *, in_doubt: str) -
         thought = expected(here, place, name, options)
         if real - thought:
             missed.append((here, place, options, sorted(real - thought)))
-        if thought - real and in_doubt not in str(options):
+        if thought - real and not any(sign in str(options) for sign in in_doubt):
             too_many.append((here, place, options, sorted(thought - real)))
     assert not missed, f"{len(missed)} searches show more than the guard thinks: {missed[:9]}"
     assert not too_many, f"{len(too_many)} searches show less than the guard thinks: {too_many[:9]}"
@@ -72,16 +72,33 @@ def test_rg(tree: Path, part: int) -> None:
     more = [[*options, "--hidden"] for options in alone[::3]]
     more += [["-tpy", "-g", form] for form in ("*.md", "!*.md", "w/**", "!w/**", "*.py", "!*.py")]
     more += [["--iglob", "*.MD", "-g", "!w/raw/**"], ["-g", "!w/raw/**", "--iglob", "*.MD"], ["-g", "!{raw,src}"]]
-    compare(tree, "rg", [[], ["--hidden"], ["-tpy"], *alone, *both, *more][part::4], in_doubt="..")
+    compare(tree, "rg", [[], ["--hidden"], ["-tpy"], *alone, *both, *more][part::4], in_doubt=("..",))
 
 
 def test_grep(tree: Path) -> None:
-    forms = ("{raw,.hid}", "raw", "raw/", "*raw*", "*.md", "a.*", "w/raw", ".hid", "[r]aw", "*")
+    forms = ["{raw,.hid}", "raw", "raw/", "*raw*", "*.md", "a.*", "w/raw", ".hid", "[r]aw", "*"]
+    forms += ["*/raw/*", "./raw/*", "./w/raw/*"] if reading.MAC else []
     alone = [[f"--{option}={form}"] for option in ("include", "exclude", "exclude-dir") for form in forms]
     both = [[f"--{one}={first}", f"--{two}={second}"]
             for one, two in itertools.permutations(("include", "exclude", "exclude-dir"), 2)
             for first, second in itertools.product(("raw", "*.md", "a.*"), repeat=2)]
-    compare(tree, "grep", [[], *alone, *both], in_doubt="exclude-dir")
+    compare(tree, "grep", [[], *alone, *both], in_doubt=("exclude", "/raw/") if reading.MAC else ("exclude-dir",))
+
+
+def test_the_grep_of_a_mac(monkeypatch: pytest.MonkeyPatch) -> None:
+    shows = ["--include=*raw*", "--include=*/raw/*", "--include=./w/raw/*", "--include=/home/*/raw/*",
+             "--include=../notes/*", "--exclude-dir=raw/"]
+    options = (*shows, "--exclude-dir=raw", "--include=*.txt", "--include=*/src/*", "--exclude=*.md")
+    said = {}
+    for mac in (True, False):
+        monkeypatch.setattr(reading, "MAC", mac)
+        said[mac] = [option for option in options if "w/raw/a.md" in expected("", ".", "grep", [option])]
+    assert said == {True: shows, False: ["--include=*/raw/*"]}, "in doubt it shows something"
+    monkeypatch.setattr(reading, "MAC", True)
+    assert "w/raw/a.md" not in expected("", ".", "ag", ["--ignore-dir=raw/"]), "only grep does that"
+    search = reading.Search.read("grep", ["-r", "--include=*/above/w/raw/*", "x"])
+    assert search.finds("raw/a.md", "w", "/srv/above/w"), "the way can be written from the top of the disk"
+    assert not search.finds("raw/a.md", "w", "/srv/other/w")
 
 
 def test_git(tree: Path) -> None:

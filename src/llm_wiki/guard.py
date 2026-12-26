@@ -17,7 +17,7 @@ import re
 import signal
 import tempfile
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -34,6 +34,7 @@ WEAK, MAYBE, COMPOSED = "weak", "maybe", "composed"
 _ANYTHING, _NOTHING = frozenset({UNKNOWN}), frozenset({""})
 _SPLITS = frozenset({" \t\n"})  # where a shell cuts a value, if IFS says nothing else
 _TEMPORARY = f"{tempfile.gettempdir()}/llm-wiki.new"  # stands for what `mktemp` prints
+_FOUND = f"{_TEMPORARY}/found"  # stands for what a pattern finds that nobody looked for
 # A text that can be one of several has them all, with the first sign between them. After the second sign, the lines
 # of a text can come in any order.
 _OR, _MIXED = "\16", "\17"
@@ -575,6 +576,8 @@ class _Judge:
         self.imported: set[object] = set()  # the modules that were read, with the folder and the text
         self._places: dict[str, Decision | None] = {}
         self._folders: dict[str, str] = {}
+        self._leads_to: dict[str, list[str]] = {}  # the real folders that a pattern of folders stands for
+        self._linked: dict[object, list[str]] = {}  # where patterns of folders lead by links
         self._outside: set[str] = set()  # folders that are known to be neither the wiki nor in it
         self._globbed: dict[tuple[str, bool], list[str]] = {}
         self._names: set[str] | None = None  # all the names of files and folders in the wiki
@@ -621,7 +624,12 @@ class _Judge:
         return None
 
     def _real(self, path: str) -> str:
-        """Do what os.path.realpath does, but look at each folder only once."""
+        """Do what os.path.realpath does, but look at each folder only once. In a path that is only known in part, the
+        folders before that are followed: on a Mac, /tmp is a link."""
+        if UNKNOWN in path:
+            known, sign, rest = path.partition(UNKNOWN)
+            folder, _, name = known.rpartition("/")
+            return f"{self._real(folder).rstrip('/')}/{name}{sign}{rest}" if folder else path
         folder, _, name = path.rpartition("/")
         if not folder or name in {"", ".", ".."}:
             return _followed(path)
@@ -699,7 +707,7 @@ class _Judge:
     def _finder(self, search: reading.Search, path: str) -> Callable[[str], bool]:
         """Return a test for the files below a path: whether the search looks into them."""
         starts = [os.path.relpath(path, folder) for folder in self.now]  # as it was written, because rg goes by that
-        return lambda file: any(search.finds(file, start) for start in starts)
+        return lambda file: any(search.finds(file, start, path) for start in starts)
 
     def _git_leaves_out(self, out: Sequence[reading.LeftOut], folders: Iterable[str], file: str) -> bool:
         """Return whether git leaves out a file of the wiki, wherever it may run."""
@@ -1187,7 +1195,7 @@ class _Judge:
             if tree.quiet:
                 self.prints = []
             into = self._targets(self._each(tree.prints))
-            others = self._targets(written)
+            others = [*self._targets(written), *self._back_up(written)]
             ways: dict[str, Callable[[Command, _State], _Way]] = {
                 "pipe": self._pipe, "not": self._not, "group": self._group, "subshell": self._subshell,
                 "background": self._subshell, "if": self._if, "while": self._while, "until": self._while,
@@ -1416,7 +1424,7 @@ class _Judge:
         self._inner(tree)
         written = list(self._each(tree.writes))
         self._say(self._all(written))
-        into, others = self._targets(self._each(tree.prints)), self._targets(written)
+        into, others = self._targets(self._each(tree.prints)), [*self._targets(written), *self._back_up(written)]
         for word in self._each(tree.reads):
             self._note_read(word)
         first = (tree.words or [""])[0]
@@ -2206,7 +2214,7 @@ class _Judge:
         found = []
         for word in words:
             found += [self._real(path) for path in self._paths(word)]
-            found += [os.path.normpath(shell.plain(_unescaped(text))) for text in self._absolute(word)
+            found += [self._real(os.path.normpath(shell.plain(_unescaped(text)))) for text in self._absolute(word)
                       if UNKNOWN in text and not text.startswith(UNKNOWN) and "/../" not in text]
         return [path for path in dict.fromkeys(found) if path != "/dev/null"]
 
@@ -2215,7 +2223,18 @@ class _Judge:
         through: bool = True,
     ) -> None:
         """Keep what a command writes into a file: it can be a script that runs later."""
-        self._keep(self._targets(written), says, (self.state, self.other), adds=adds, perhaps=perhaps, through=through)
+        words, states = list(written), (self.state, self.other)
+        self._keep(self._targets(words), says, states, adds=adds, perhaps=perhaps, through=through)
+        self._keep(self._back_up(words), None, states)
+
+    def _back_up(self, words: Iterable[str]) -> list[str]:
+        """Return the files that words can mean which go up again from a folder that is not known: `scripts/$x/../y`."""
+        found = []
+        for text in [shell.plain(_unescaped(text)) for word in words for text in self._absolute(word)]:
+            folder, name = text.partition(UNKNOWN)[0].rpartition("/")[0], text.rpartition("/")[2]
+            if folder and UNKNOWN in text and "/../" in text and name:
+                found += [f"{self._real(folder)}/{name}", f"{self._real(folder)}/{UNKNOWN}/{name}"]
+        return found
 
     def _ends(self, path: str, deep: int = 0) -> list[str]:
         """Return a path, and all that it can mean because of the links that the command has made."""
@@ -2310,11 +2329,22 @@ class _Judge:
                             ) if any(text is not None for text in texts) else None
             if shell.plain(word) in _INPUT:
                 text = self.handed
+            elif self._stands_for_new(word, paths):
+                text = UNKNOWN
             if text is None:
                 return None
             found.append(text)
         return found[0] if len(found) == 1 else _text_from([frozenset(_forms(text)) for text in found]
                                                            ) if found else None
+
+    def _stands_for_new(self, word: str, paths: Collection[str]) -> bool:
+        """Return whether a pattern can stand for several files, and one of them comes from the command.
+
+        As a script, only the first of them runs, and which one that is depends on the names.
+        """
+        return glob.has_magic(word) and (
+            (len(paths) > 1 and not {*self.state.files, *self.follows}.isdisjoint(paths))
+            or any(True for form in self._absolute(word) for _ in self._half_known(form)))
 
     def _script_of(self, words: Sequence[str]) -> str | None:
         """Return the text of files for reading it as a script."""
@@ -2395,6 +2425,8 @@ class _Judge:
                 continue
             for text in self._homes(word):
                 pattern = f"{glob.escape(cwd)}/{text}" if cwd else text
+                # First, because then nobody can tell which file is the first one, or the second.
+                yield from self._half_known(pattern, anywhere=False)
                 found = self._glob(pattern)
                 if not found:
                     above = _unescaped(pattern).rpartition("/")[0]
@@ -2412,23 +2444,77 @@ class _Judge:
                     yield path[len(cwd) + 1:] if cwd else path
                 if len(found) > _MAX_FILES:
                     yield UNKNOWN
-                form = shell.pattern(pattern.rpartition("/")[0])
-                yield from (file for file in self.state.files if UNKNOWN in file and form.fullmatch(
-                    file.partition(UNKNOWN)[0].rpartition("/")[0]))
+
+    def _half_known(self, pattern: str, *, anywhere: bool = True) -> Iterator[str]:
+        """Yield the files that the command has made under names that are not known and that can fit a pattern.
+
+        `anywhere`: also those of which not even the folder is known.
+        """
+        files = [file for file in self.state.files if UNKNOWN in file]
+        ways = self._spelled(pattern) if files else []
+        yield from (file for file in files if any(_can_be(way, file, anywhere=anywhere) for way in ways))
+
+    def _spelled(self, pattern: str) -> list[str]:
+        """Return a pattern as it is written, and with the real folders that its folder can mean.
+
+        What a command makes is kept by its real path. On a Mac, /tmp is a link, and the command can make links too.
+        """
+        folder, _, name = pattern.rpartition("/")
+        if not folder or UNKNOWN in folder:
+            return [pattern]
+        bare = _unescaped(folder)
+        # Up to the first folder with a pattern the way is known, even if nothing is there yet.
+        lead = re.split(r"[*?\[]", bare, maxsplit=1)[0]
+        lead = lead.rpartition("/")[0] if lead != bare else lead
+        found = [f"{glob.escape(end.rstrip('/'))}{bare[len(lead):]}"
+                 for end in self._ends(self._real(shell.plain(lead)))] if lead else []
+        if glob.has_magic(bare):
+            front, deep, _ = f"{folder}/".partition("/**/")
+            front = front if deep else folder
+            if front not in self._leads_to:
+                self._leads_to[front] = sorted({self._real(each) for each in itertools.islice(_files(front), _FAR)}
+                                               ) if glob.has_magic(_unescaped(front)) else []
+            found += [f"{glob.escape(end.rstrip('/'))}{folder[len(front):]}"
+                      for real in self._leads_to[front] for end in self._ends(real)]
+            found = self._through_links((folder, *found))
+        return list(dict.fromkeys([pattern, *(f"{each}/{name}" for each in found)]))
+
+    def _through_links(self, folders: tuple[str, ...]) -> list[str]:
+        """Add to patterns of folders where they lead by the links that the command has made."""
+        key = folders, tuple(self.follows.items())
+        if key not in self._linked:
+            found = list(dict.fromkeys(folders))
+            for form in found if self.follows else ():  # this gets longer: a link can lead to another one
+                parts = form.split("/")
+                for count in range(1, len(parts) + 1) if len(found) < _FAR else ():
+                    if parts[count - 1] == "**":
+                        continue
+                    front, deep = "/".join(parts[:count]), "**" in parts[:count]
+                    fits = shell.deep_pattern(front, hidden=self.dots) if deep else shell.pattern(front, in_folder=True)
+                    ways = ("/".join([glob.escape(end.rstrip("/")), *parts[count:]])
+                            for link in self.follows if fits.fullmatch(link) for end in self._ends(link)[1:])
+                    found += [way for way in dict.fromkeys(ways) if way not in found]
+            self._linked[key] = found
+        return self._linked[key]
 
     def _glob(self, pattern: str) -> list[str]:
         """Return the files a pattern stands for, and one too many if there are more than are looked at."""
         if UNKNOWN in pattern:
             return []
         if (pattern, self.dots) not in self._globbed:
-            self._globbed[pattern, self.dots] = self._deep(pattern) if "**/" in pattern else list(itertools.islice((
+            self._globbed[pattern, self.dots] = self._deep(pattern) if "**/" in pattern else sorted(itertools.islice((
                 file for form in (_with_dots(pattern) if self.dots else [pattern]) for file in _files(form)),
                 _MAX_FILES + 1))
-        new = [file for file in (*self.state.files, *self.state.made) if UNKNOWN not in file]
-        if new:  # the command has made these
-            form = shell.pattern(pattern)
-            return list(dict.fromkeys([*self._globbed[pattern, self.dots], *filter(form.fullmatch, new)]))
-        return self._globbed[pattern, self.dots]
+        last = shell.pattern(pattern.rpartition("/")[2])  # first the names, because folders take longer
+        new = [file for file in (*self.state.files, *self.state.made, *self.follows)
+               if UNKNOWN not in file and last.fullmatch(file.rpartition("/")[2])]
+        if not new:
+            return self._globbed[pattern, self.dots]
+        forms = []  # for what the command has made
+        for way in self._spelled(pattern):
+            forms += [shell.pattern(way), *([shell.deep_pattern(way, hidden=self.dots)] if "**/" in way else [])]
+        made = {file for file in new if any(form.fullmatch(file) for form in forms)}
+        return sorted({*self._globbed[pattern, self.dots], *made} - ({_FOUND} if made else set()))
 
     def _deep(self, pattern: str) -> list[str]:
         """Return the files that a pattern with **/ stands for.
@@ -2443,7 +2529,7 @@ class _Judge:
         inside, form = self._inside(real), shell.deep_pattern(f"**/{rest}", hidden=self.dots)
         others = [f"{start}{file}" for file in _files_below(real, str(self.root)) if form.fullmatch(file)
                   ] if inside is None else []
-        somewhere = [*others, *([] if others else [f"{_TEMPORARY}/found"])]
+        somewhere = [*others, *([] if others else [_FOUND])]
         if inside is None and not self._is_around(real):
             return somewhere
         if len(files) > _MAX_FILES * 4:
@@ -3072,8 +3158,9 @@ class _Judge:
 
     def _is_own(self, word: str) -> bool:
         """Return whether the command itself writes a file."""
-        return shell.plain(word) in _INPUT or any(
-            _known(self.state.files, real) != _text(real) for path in self._paths(word) for real in [self._real(path)])
+        paths = [self._real(path) for path in self._paths(word)]
+        return shell.plain(word) in _INPUT or self._stands_for_new(word, paths) or any(
+            _known(self.state.files, end) != _text(end) for path in paths for end in self._ends(path))
 
     def _make(self, args: Sequence[str]) -> Iterator[Decision | None]:
         """Judge the lines of a makefile that a call runs."""
@@ -3449,20 +3536,32 @@ class _Judge:
                     self._keep_below([target])
                     continue
                 text = self._text_of([origin])
-                into = [] if all(map(self._is_folder, self._paths(target))) else [target]
-                if target.endswith("/") or not into or any(map(self._is_folder, self._paths(target))):
+                ends = [self._is_folder(path) for path in self._paths(target)]  # none if the name is not known
+                # A name that is not known mostly is that of a folder. But if what is copied can run, or comes from the
+                # command, a name counts as that of a file and of a folder, as long as nobody can tell.
+                counts = self._is_own(origin) or _is_script(files[0], text)
+                into = [target] if (not all(ends) if ends else counts and not target.endswith(("/", "/."))) else []
+                if counts or target.endswith("/") or not ends or any(ends):
                     into = [*into, f"{target}/{shell.quoted(last)}"]
                 if not links:
                     self._remember(into, text, perhaps=perhaps, through=not moves)
-                for link in self._targets(into) if links else []:
-                    if UNKNOWN in link:
-                        if not self._is_folder(files[0]):
-                            self._remember([link], text, through=False)
-                        continue
-                    end = self._real(files[0] if origin.startswith(("/", "~")) else os.path.normpath(
-                        f"{os.path.dirname(link)}/{shell.plain(origin)}"))  # noqa: PTH120
-                    if end != link:
-                        self.follows[link] = tuple(dict.fromkeys([*self.follows.get(link, ()), end]))
+                    if leads := self.follows.get(self._real(files[0])):  # it is a link, and can stay one
+                        self.follows.update(dict.fromkeys(
+                            [link for link in self._targets(into) if UNKNOWN not in link], leads))
+                else:
+                    self._keep(self._back_up(into), None, (self.state, self.other))
+                    self._note_links(self._targets(into), origin, files[0], text)
+
+    def _note_links(self, links: Sequence[str], origin: str, file: str, text: str | None) -> None:
+        for link in links:
+            if UNKNOWN in link:
+                if not self._is_folder(file):
+                    self._remember([link], text, through=False)
+                continue
+            end = self._real(file if origin.startswith(("/", "~")) else os.path.normpath(
+                f"{os.path.dirname(link)}/{shell.plain(origin)}"))  # noqa: PTH120
+            if end != link:
+                self.follows[link] = tuple(dict.fromkeys([*self.follows.get(link, ()), end]))
 
     def _link(self, says: str, place: str) -> Iterator[Decision | None]:
         """Judge a link. What it says counts from where it stands."""
@@ -3721,6 +3820,22 @@ def _files(pattern: str) -> Iterator[str]:
     return glob.iglob(plain, recursive=True)  # noqa: PTH207
 
 
+def _can_be(pattern: str, file: str, *, anywhere: bool) -> bool:
+    """Return whether a file whose name is known only in part can fit a pattern. In doubt it can."""
+    begins, ends = file.partition(UNKNOWN)[0], file.rpartition(UNKNOWN)[2]
+    if "/" in ends and not shell.pattern(pattern.rpartition("/")[2]).fullmatch(ends.rpartition("/")[2]):
+        return False
+    pattern = _unescaped(pattern)
+    first = shell.plain(re.split(r"[*?\[]|[@+!]\(", pattern, maxsplit=1)[0])
+    last = shell.plain(re.split(r"[*?\])]", pattern)[-1])
+    if not (ends.endswith(last) or last.endswith(ends)):
+        return False
+    if not begins.startswith(first):
+        return first.startswith(begins) and (anywhere or begins.rpartition("/")[0] == first.rpartition("/")[0])
+    # A * does not go past a slash, but ** does.
+    return "/" not in begins[len(first):] or glob.has_magic(pattern.rpartition("/")[0]) or "**" in pattern
+
+
 def _unescaped(pattern: str) -> str:
     """Undo glob.escape."""
     return re.sub(r"\[([*?[])\]", r"\1", pattern)
@@ -3750,6 +3865,12 @@ def _kind(text: str) -> str | None:
     if match is None or match[1] in _SHELLS:
         return "sh"
     return match[1] if _interpreter(match[1]) or match[1].endswith("awk") else None
+
+
+def _is_script(path: str, text: str | None) -> bool:
+    """Return whether a file is meant to run, as far as one can see."""
+    return text is not None and (text.startswith("#!") or os.access(path, os.X_OK) or bool(
+        re.search(r"\.(?:\w*sh|py|pl|rb|[cm]?[jt]s|php|lua|awk|mk)$", path)))
 
 
 def _opened(word: str) -> list[str]:

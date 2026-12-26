@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import shutil
+import sys
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -129,6 +130,10 @@ def test_names_the_shell_did_not_understand(
     monkeypatch.setenv("HOME", str(downloads))
     put(downloads, "home.md", "# Home\n")
     assert sources.add(wiki, "~/home.md").source.path == "raw/home.md"
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="a disk there takes no such name")
+def test_a_name_with_half_a_letter(wiki: Wiki, downloads: Path) -> None:
     with pytest.raises(RefusedError, match="not UTF-8; rename it"):
         sources.add(wiki, put(downloads, "caf\udce9.md", "# Oats\n"))
 

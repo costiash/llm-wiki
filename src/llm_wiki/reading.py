@@ -11,6 +11,7 @@ import functools
 import glob
 import os
 import re
+import sys
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
@@ -34,6 +35,9 @@ _TEXTS = {"md", "markdown", "txt", "json", "yaml", "yml"}
 _LEAVES_OUT = {"exclude": "files", "exclude-dir": "folders", "ignore": "all", "ignore-dir": "folders",
                "ignore-directory": "folders"}
 _MAGIC = {"!": "exclude", "^": "exclude", "/": "top"}
+# The grep of a Mac holds the pattern of --include against the whole path too, as it was written, and --exclude-dir with
+# a slash at its end leaves nothing out. Another grep can be installed there, so a search finds what either would find.
+MAC = sys.platform == "darwin"
 _BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
 
 
@@ -44,10 +48,17 @@ class Rule(NamedTuple):
     takes: bool
     on: str = "all"  # or only "folders", or only "files"
 
-    def fits(self, way: str, *, folder: bool, anchors: bool) -> bool:
-        """Return whether it is about just this file or folder. What is below a folder is asked for by itself."""
+    def fits(self, way: str, *, folder: bool, anchors: bool, whole: str = "") -> bool:
+        """Return whether it is about just this file or folder. What is below a folder is asked for by itself.
+
+        `whole` is the same way from the top of the disk, as somebody can have written it.
+        """
         if self.on == ("files" if folder else "folders") or (self.form.endswith("/") and not folder):
             return False
+        if MAC and self.takes and self.on == "files" and (
+                self.form.startswith("/") or ".." in self.form.split("/")  # in doubt, it is this one
+                or any(fnmatch.fnmatch(path.lower(), self.form.lower()) for path in (way, f"./{way}", whole))):
+            return True
         form, name = self.form.rstrip("/"), way.rpartition("/")[2]
         if "/" not in form:
             return bool(_names(form, any_case=self.takes).fullmatch(name))
@@ -103,17 +114,18 @@ class Search:
     def wanted(self) -> list[str]:
         return [*(rule.form for rule in self.rules if rule.takes), *self.kinds]
 
-    def finds(self, file: str, start: str = "") -> bool:
+    def finds(self, file: str, start: str = "", whole: str = "") -> bool:
         """Return whether it looks into a file, given its path from the folder where the search begins.
 
         `start` is the way to that folder from the one the command runs in. The search goes down from there, and does
-        not ask about the start itself.
+        not ask about the start itself. `whole` is the start from the top of the disk.
         """
         way, names = "" if start == "." else start, file.split("/")
         for count, name in enumerate(names, 1):
             way, folder = f"{way}/{name}" if way else name, count < len(names)
             takes = next((rule.takes for rule in reversed(self.rules)
-                          if rule.fits(way, folder=folder, anchors=self.anchors)), None)
+                          if rule.fits(
+                              way, folder=folder, anchors=self.anchors, whole="/".join([whole, *names[:count]]))), None)
             if takes is None and self.hides and name.startswith("."):
                 return False
             if takes is None and not folder:
@@ -174,7 +186,7 @@ def _rules(option: str, value: str, *, braces: bool) -> Iterator[Rule]:
         value = value if takes else value[1:]
         for form in spread([value]) if takes or braces else [value]:
             yield Rule(form, takes, "files" if option == "include" else "all")
-    elif option in _LEAVES_OUT:
+    elif option in _LEAVES_OUT and not (MAC and option == "exclude-dir" and value.endswith("/")):
         yield Rule(value, takes=False, on=_LEAVES_OUT[option])
 
 

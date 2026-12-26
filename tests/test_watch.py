@@ -82,11 +82,11 @@ def command(wiki: Wiki, text: str, *, project: bool = False) -> str:
     ("echo '{\"x\": \"1\"}' > wiki/.state/pages.json", "wiki/.state/pages.json was changed"),
     ("echo no > wiki/.state/pages.json", "wiki/.state/pages.json was changed"),
     ("echo no > wiki/.state/sources.json", "wiki/.state/sources.json was changed"),
-    ("sed -i 1d .custody/ops.jsonl", ".custody/ops.jsonl"),
+    ("perl -ni -e 'print unless $. == 1' .custody/ops.jsonl", ".custody/ops.jsonl"),
     ("echo no >> .custody/ops.jsonl", "of .custody/ops.jsonl cannot be read"),
     ("rm wiki/.state/history.json", "wiki/.state/history.json is not from the tool"),
     ("rm .custody/ops.jsonl", ".custody/ops.jsonl is gone or empty"),
-    ("sed -i '$d' .custody/ops.jsonl", "the end of .custody/ops.jsonl"),
+    ("perl -ni -e 'print unless eof' .custody/ops.jsonl", "the end of .custody/ops.jsonl"),
     ("echo x >> .claude/rules/neutrality.md", ".claude/rules/neutrality.md was changed"),
     ("echo {} > .claude/settings.json.new; mv .claude/settings.json.new .claude/settings.json.x; echo x >> CLAUDE.md",
      "CLAUDE.md was changed"),
@@ -362,7 +362,7 @@ def test_doctor_says_that_nothing_can_be_kept(wiki: Wiki, make: Callable[[Path],
     if os.access(wiki.vault.seen, os.W_OK) and wiki.vault.seen.is_dir():
         pytest.skip("root may write everywhere")
     assert command(wiki, f"echo x >> {LIVE}") == ""
-    assert "nobody would hear what a command changed" in "".join(levels(wiki, doctor.PROBLEM))
+    assert "nothing can be written in" in "".join(levels(wiki, doctor.PROBLEM))
 
 
 @pytest.mark.parametrize("kind", ["looks", "a file of a person", "a link"])
@@ -381,7 +381,7 @@ def test_uninstall_deletes_the_looks_only(wiki: Wiki, tmp_path: Path, kind: str)
 
 DAMAGE = ["rm -r wiki/.state/seen", "for x in wiki/.state/seen/*; do echo '{' > $x; done",
           "for x in wiki/.state/seen/*; do echo '{}' > $x; done",
-          "for x in wiki/.state/seen/*; do sed -i 's/true/3/g' $x; done"]
+          "for x in wiki/.state/seen/*; do perl -pi -e 's/true/3/g' $x; done"]
 
 
 @pytest.mark.parametrize("damage", DAMAGE)
@@ -509,7 +509,7 @@ def both(tracked: Wiki) -> Path:
 
 MERGE = "git -c user.name=x -c user.email=x merge -q one || :"
 # Both sides stay, and of the two ends of the history one.
-SOLVE = (r"sed -i -E '/^(<<<<<<< |=======$|>>>>>>> )/d' .custody/ops.jsonl wiki/log.md; "
+SOLVE = (r"perl -ni -e 'print unless /^(<<<<<<< |=======$|>>>>>>> )/' .custody/ops.jsonl wiki/log.md; "
          "git checkout -q --ours wiki/.state; git add -A; git -c user.name=x -c user.email=x commit -qm both")
 
 
@@ -561,7 +561,7 @@ def test_a_merge_is_solved_step_by_step(tracked: Wiki) -> None:
     both(tracked)
     command(tracked, "true")
     assert "git is in the middle of" in command(tracked, MERGE)
-    clean = "sed -i -E '/^(<<<<<<< |=======$|>>>>>>> )/d'"
+    clean = "perl -ni -e 'print unless /^(<<<<<<< |=======$|>>>>>>> )/'"
     for text in (f"{clean} .custody/ops.jsonl", "git checkout -q --ours wiki/.state", "git status",
                  f"{clean} wiki/log.md", "git add -A"):
         assert command(tracked, text) == "", text
@@ -578,7 +578,7 @@ def test_a_rebase_stops_twice(tracked: Wiki, begins: str) -> None:
         writer.apply({log: Change(log.read_bytes(), log.read_bytes() + b"more\n")}, DONE)
     git(tracked, "commit", "-qam", "more")
     command(tracked, "true")
-    solve = (r"sed -i -E '/^(<<<<<<< |=======$|>>>>>>> )/d' .custody/ops.jsonl wiki/log.md; "
+    solve = (r"perl -ni -e 'print unless /^(<<<<<<< |=======$|>>>>>>> )/' .custody/ops.jsonl wiki/log.md; "
              "git checkout -q --theirs wiki/.state")
     go_on = "git add -A; GIT_EDITOR=true git -c user.name=x -c user.email=x rebase --continue || :"
     said = command(tracked, "git -c user.name=x -c user.email=x rebase -q one || :")
@@ -621,7 +621,7 @@ def test_a_stash_that_meets_other_steps(tracked: Wiki) -> None:
     command(tracked, "true")
     assert "git is in the middle of" in command(
         tracked, "git -c user.name=x -c user.email=x stash pop -q || :")
-    clean = "sed -i -E '/^(<<<<<<< |=======$|>>>>>>> |[|]{7} )/d'"
+    clean = "perl -ni -e 'print unless /^(<<<<<<< |=======$|>>>>>>> |[|]{7} )/'"
     for text in (f"{clean} .custody/ops.jsonl; git checkout -q --ours wiki/.state", "git status"):
         assert command(tracked, text) == "", text
     said = command(tracked, f"{clean} wiki/log.md")
@@ -771,8 +771,8 @@ def test_a_clone_never_had_the_large_sources(tracked: Wiki) -> None:
 # After damage, the tool goes on
 
 
-@pytest.mark.parametrize("damage", ["rm .custody/ops.jsonl", "sed -i '$d' .custody/ops.jsonl",
-                                    "sed -i '2s/^/x/' .custody/ops.jsonl",
+@pytest.mark.parametrize("damage", ["rm .custody/ops.jsonl", "perl -ni -e 'print unless eof' .custody/ops.jsonl",
+                                    "perl -pi -e 's/^/x/ if $. == 2' .custody/ops.jsonl",
                                     "echo no >> .custody/ops.jsonl", "echo '{}' > wiki/.state/history.json",
                                     "echo '{\"prev\": \"x\"}' >> .custody/ops.jsonl",
                                     "echo '{\"prev\": []}' >> .custody/ops.jsonl",
@@ -782,7 +782,8 @@ def test_the_step_after_a_damage_is_no_news(wiki: Wiki, damage: str, tmp_path: P
     for number in range(2):
         (tmp_path / f"oats{number}.md").write_text(f"# Oats {number}\n\nOats hold water.\n")
         assert command(wiki, f".llm-wiki/bin/llm-wiki add {tmp_path}/oats{number}.md") == ""
-    assert ".custody/ops.jsonl" in command(wiki, "sed -i '1s/^/y/' .custody/ops.jsonl"), "more damage is news again"
+    said = command(wiki, "perl -pi -e 's/^/y/ if $. == 1' .custody/ops.jsonl")
+    assert ".custody/ops.jsonl" in said, "more damage is news again"
 
 
 @pytest.mark.parametrize("name", ["wiki/index.md", "wiki/log.md", "wiki/.state/pages.json", "wiki/.state/sources.json"])

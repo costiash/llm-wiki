@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -661,6 +663,121 @@ def test_commands_a_person_decides_about(vault: Vault, command: str) -> None:
     assert decide(vault, command=filled(vault, command)) == guard.ASK
 
 
+def test_a_folder_for_temporary_files_can_be_a_link(vault: Vault, tmp_path: Path) -> None:
+    """On a Mac /tmp leads to /private/tmp. What a command writes there and then runs is followed all the same."""
+    link = tmp_path / "short"
+    (tmp_path / "private").mkdir()
+    link.symlink_to(tmp_path / "private")
+    everything = {guard.DENY: [*commands(REFUSED), *longer("refused")], guard.ASK: [*commands(ASKED), *longer("asked")],
+                  None: [*commands(ALLOWED), *longer("allowed")]}
+    there = re.compile(r"(?<![\w.])/tmp\b")
+    cases = [(said, there.sub(str(link), command)) for said, each in everything.items() for command in each
+             if there.search(command)]
+    assert len(cases) > 300
+    assert [(said, command) for said, command in cases if decide(vault, command=filled(vault, command)) != said] == []
+
+
+@pytest.mark.parametrize(("command", "said"), [
+    ("echo '{bad}' > {f}/zq$RANDOM.sh; for f in {f}/*.sh; do bash $f; done", guard.ASK),
+    ("echo '{bad}' > {f}/zq$RANDOM.sh; for f in {f}/*.sh; do . $f; done", guard.ASK),
+    ("echo '{bad}' > {f}/aa$RANDOM.sh; bash {f}/*.sh", guard.ASK),
+    ("echo '{bad}' > {f}/aa.sh; bash {f}/*.sh", guard.ASK),
+    ("echo '{bad}' > {f}/zq.sh; bash {p}/zq.sh", guard.DENY),
+    ("echo '{bad}' > {f}/zq.sh; for f in {p}/*.sh; do bash $f; done", guard.DENY),
+    ("echo '{bad}' > {f}/zq.sh; cp {f}/zq.sh {f}/zr$RANDOM.sh; bash {f}/zr*.sh", guard.ASK),
+    ("echo '{bad}' > {f}/zq.sh; ln -s {f}/zq.sh {f}/zr.sh; bash {f}/zr*", guard.DENY),
+    ("echo '{bad}' > {f}/zq.sh; shopt -s globstar; bash {f}/**/zq.sh", guard.DENY),
+    ("echo '{bad}' > {f}/zq$RANDOM.sh; shopt -s globstar; bash {f}/**/zq*.sh", guard.ASK),
+    ("echo '{bad}' > {f}/mm.sh; echo ls > {f}/zz.sh; {f}/*.sh", guard.ASK),
+    ("echo '{bad}' > {f}/qa.sh; echo ls > {f}/qb.sh; bash {f}/q*.sh", guard.ASK),
+    ("echo '{bad}' > {f}/qa.sh; echo ls > {f}/qb.sh; . {f}/q*.sh", guard.ASK),
+    ("echo '{bad}' > {f}/qa.sh; echo ls > {f}/qb.sh; for f in {f}/q*.sh; do sh $f; done", guard.DENY),
+    ("mkdir {f}/dd; echo '{bad}' > {f}/dd/zq.sh; bash {f}/d*/zq.sh", guard.DENY),
+    ("mkdir {f}/dd; echo '{bad}' > {f}/dd/zq.sh; ln -s {f}/dd {f}/ee; bash {f}/ee/zq*", guard.DENY),
+    ("f=$(mktemp {f}/zqXXXX); echo '{bad}' > $f; bash {f}/zq*", guard.ASK),
+    ("mkdir {f}/$X; echo '{bad}' > {f}/$X/mm.sh; bash {f}/*/mm.sh", guard.ASK),
+    ("mkdir {f}/$X; echo '{bad}' > {f}/$X/zq.sh; bash {f}/mm*.sh", None),
+    ("mkdir {f}/dd; echo '{bad}' > {f}/dd/zq.sh; ln -s {f}/dd {f}/ee; bash {f}/e*/zq.sh", guard.DENY),
+    ("mkdir -p {f}/dd/x; echo '{bad}' > {f}/dd/x/zq.sh; ln -s {f}/dd {f}/ee; ln -s {f}/ee {f}/gg; sh {f}/g*/*/zq.sh",
+     guard.DENY),
+    ("mkdir {f}/dd; echo '{bad}' > {f}/dd/zq$X.sh; shopt -s globstar; for f in {f}/**; do bash $f; done", guard.ASK),
+    ("echo '{bad}' > {f}/$X.sh; echo ls > {f}/zy.sh; set -- {f}/*.sh; bash $1", guard.ASK),
+    ("cp /etc/hosts {f}/$D/; bash {f}/mm.sh", None),
+    ("cp {f}/mm.sh {f}/$D; bash {f}/a.sh", guard.ASK),
+    ("cp {f}/mm.sh {f}/a$N.sh; for f in {f}/*.sh; do bash $f; done", guard.ASK),
+    ("cp {f}/mm.sh {f}/$D/; bash {f}/a.sh", None),
+    ("cd {f}; cp /etc/hosts ./$D/; bash mm.sh", None),
+    ("mkdir -p {f}/$D; cp /etc/hosts {f}/$D; bash {f}/mm.sh", None),
+    ("cp -t {f}/$D /etc/hosts; bash {f}/mm.sh", None),
+    ("mv --target-directory={f}/$D /tmp/x.csv; bash {f}/mm.sh", None),
+    ("cp /etc/hosts /etc/fstab {f}/$D; bash {f}/mm.sh", None),
+    ("cp /etc/hosts {f}/$D/.; bash {f}/mm.sh", None),
+    ("echo '{bad}' > {f}/x.sh; cp {f}/x.sh {f}/$D/; for f in {f}/*/x.sh; do bash $f; done", guard.ASK),
+    ("echo '{bad}' > {f}/x.sh; mkdir {f}/$D; cp {f}/x.sh {f}/$D; bash {f}/*/x.sh", guard.ASK),
+    ("mkdir {f}/dd; echo '{bad}' > {f}/dd/zq.sh; ln -s {f}/dd {f}/ee; shopt -s globstar; bash {f}/**/ee/zq.sh",
+     guard.DENY),
+    ("echo '{bad}' > {f}/x.sh; cp ${V:+-v} {f}/x.sh {f}/a.sh; bash {f}/a.sh", guard.DENY),
+    ("echo '{bad}' > {f}/x.sh; mv $O {f}/x.sh {f}/a.sh; bash {f}/a.sh", guard.DENY),
+    ("echo '{bad}' > {f}/x.sh; cp --sparse always {f}/x.sh {f}/mm.sh; bash {f}/mm.sh", guard.DENY),
+    ("echo '{bad}' > {f}/x.sh; cp $O {f}/x.sh {f}/$D; bash {f}/a.sh", guard.ASK),
+    ("shopt -s nullglob; echo '{bad}' > {f}/x.sh; cp {f}/x.sh {f}/none*.zz {f}/a.sh; bash {f}/a.sh", guard.ASK),
+    ("echo '{bad}' > {f}/x.sh; mkdir {f}/$A; cp {f}/x.sh {f}/$B; bash {f}/a.sh", guard.ASK),
+    ("echo '{bad}' > {f}/x.sh; mkdir {f}/$D; rmdir {f}/$D; cp {f}/x.sh {f}/$D; bash {f}/a.sh", guard.ASK),
+    ("mkdir {f}/dd; echo '{bad}' > {f}/dd/x.sh; cp {f}/dd/x.sh {f}/$D/..; bash {f}/x.sh", guard.ASK),
+    ("mkdir {f}/dd; echo '{bad}' > {f}/dd/zq.sh; ln -s {f}/dd {f}/ee; mv {f}/ee {f}/gg; bash {f}/g*/zq.sh",
+     guard.DENY),
+    ("mkdir {f}/dd; echo '{bad}' > {f}/dd/zq.sh; ln -s {f}/dd {f}/ee; cp -a {f}/ee {f}/gg; bash {f}/gg/zq.sh",
+     guard.DENY),
+    ("echo '{bad}' > {f}/$D/../x.sh; bash {f}/x.sh", guard.ASK),
+    ("{ echo '{bad}'; } > {f}/$D/../x.sh; bash {f}/x.sh", guard.ASK),
+    ("echo '{bad}' > {f}/y.sh; ln -s {f}/y.sh {f}/$D/../x.sh; bash {f}/x.sh", guard.ASK),
+    ("echo '{bad}' > {f}/x.sh; ln -s {f}/x.sh {f}/y.sh; cp {f}/y.sh {f}/$D; bash {f}/a.sh", guard.ASK),
+    ("mkdir /usr/lib/init/hh; echo '{bad}' > {f}/x.sh; cp {f}/x.sh /usr/lib/init/hh; bash /usr/lib/init/hh/x.sh",
+     guard.DENY),
+    ("GLOBIGNORE=x; echo '{bad}' > {f}/.zq$X.sh; bash {f}/*.sh", guard.ASK),
+    ("shopt -s extglob; echo '{bad}' > {f}/.zq$X.sh; bash {f}/@(.zq*|b)", guard.ASK),
+    ("touch {f}/.zq$X.sh; bash {f}/mm*.sh", None),
+    ("date > {f}/log-$(date +%F).txt; bash {f}/mm*.sh", None),
+    ("cp /etc/hosts {f}/mm-$(date +%F).bak; bash {f}/mm*.sh", None),
+    ("for i in 1 2; do bash {f}/mm*.sh > {f}/out-$RANDOM.log; done", None),
+    ("echo x > {f}/below/mm$RANDOM.sh; bash {f}/mm*.sh", None),
+    ("echo 'echo hi' > {f}/aa.sh; bash {f}/mm*; bash {p}/aa.sh; cp {f}/aa.sh {f}/ab.sh; bash {f}/ab*", None),
+])
+@pytest.mark.parametrize("folder", ["scripts", "to-scripts"])
+def test_a_pattern_finds_what_the_command_has_made(
+    vault: Vault, tmp_path: Path, folder: str, command: str, said: str | None,
+) -> None:
+    """Another script is there already, so that the pattern stands for something without the new one."""
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "mm.sh").write_text("ls\n")
+    (tmp_path / "to-scripts").symlink_to(tmp_path / "scripts")
+    for sign, text in (("{bad}", "rm raw/a.md"), ("{f}", f"{tmp_path}/{folder}"), ("{p}", f"{tmp_path}/{folder[:3]}*")):
+        command = command.replace(sign, text)
+    assert decide(vault, command=command) in ({guard.ASK, guard.DENY} if said == guard.ASK else {said})
+
+
+def test_a_pattern_is_looked_up_once(vault: Vault, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("one", "two"):
+        (tmp_path / "scripts" / name).mkdir(parents=True)
+    looked: list[str] = []
+    real = guard._files  # noqa: SLF001
+
+    def look(pattern: str) -> Iterator[str]:
+        looked.append(pattern)
+        return real(pattern)
+
+    monkeypatch.setattr(guard, "_files", look)
+    assert decide(vault, command=f"echo ls > /tmp/a.sh; {f'cat {tmp_path}/scripts/*/x*.txt; ' * 20}") is None
+    assert len(looked) == len(set(looked)) <= 2
+
+
+def test_many_links_and_patterns_take_no_long_time(vault: Vault, tmp_path: Path) -> None:
+    """If following a command takes too long, a person is asked."""
+    loop = "for i in {1..100}; do"
+    assert decide(vault, command=f"{loop} ln -s {tmp_path}/t$i {tmp_path}/l$i; done; "
+                                 f"{loop} cat {tmp_path}/l*/a$i.txt; done") is None
+
+
 @pytest.mark.parametrize("command", [*commands(ALLOWED), *longer("allowed")])
 def test_commands_that_are_no_problem(vault: Vault, command: str) -> None:
     assert decide(vault, command=filled(vault, command)) is None
@@ -1254,6 +1371,8 @@ def test_what_find_comes_to_agrees_with_find(tmp_path: Path) -> None:
 
 
 def test_deep_patterns_agree_with_bash(tmp_path: Path) -> None:
+    if subprocess.run(["bash", "-c", "shopt -s globstar"], capture_output=True, check=False).returncode:
+        pytest.skip("this bash is too old for **")
     files = ["a.md", "b.ts", "wiki/a.md", "wiki/deep/c.md", ".hidden/a.md", "wiki/.state/x.md", "wiki/.y.md"]
     for file in files:
         (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
