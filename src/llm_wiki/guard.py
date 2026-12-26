@@ -2697,6 +2697,9 @@ class _Judge:
         elif name == "mktemp" and "TMPDIR" in self._changed():
             yield from self._fill(name, map(shell.quoted, self.variables["TMPDIR"]))
             yield from self._effect(name, args, programs.EFFECTS[name](args))
+        elif name in {"lit", "liteparse"} and "LITEPARSE_MODEL_DIR" in self._changed():
+            yield from self._fill(name, map(shell.quoted, self.variables["LITEPARSE_MODEL_DIR"]))
+            yield from self._effect(name, args, programs.EFFECTS[name](args))
         elif name in programs.EFFECTS:
             yield from self._effect(name, args, programs.EFFECTS[name](args))
             if name == "tee":

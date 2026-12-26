@@ -94,9 +94,10 @@ def _hides_text(facts: dict[str, Any]) -> bool:
     """Whether a page may show words that are not in its text.
 
     lit also wants recognition for a page of text with a figure on it, and that page is fine. A page without any text
-    is not known to be empty: it can be a scan in strips, or letters drawn as shapes, and lit does not tell.
+    is not known to be empty: it can be a scan in strips, or letters drawn as shapes (`vector-text`), and lit flags
+    both.
     """
-    if not facts["needs_ocr"] or facts["is_garbled"] or "no-text" in facts["reasons"]:
+    if not facts["needs_ocr"] or facts["is_garbled"] or {"no-text", "vector-text"} & set(facts["reasons"]):
         return bool(facts["needs_ocr"])
     if "sparse-text" in facts["reasons"]:
         return bool(facts["full_page_image"] or facts["has_substantial_images"])
@@ -110,7 +111,7 @@ def _recognise(file: Path, pages: list[dict[str, Any]], texts: dict[int, str]) -
         scans = [page["page"] for page in pages if _hides_text(page["complexity"])]
         garbled = {page["page"] for page in pages if page["complexity"]["is_garbled"]}
     except (KeyError, TypeError):
-        raise UnreadableError("lit does not say which pages are scans; it needs lit 2.21 or newer") from None
+        raise UnreadableError("lit does not say which pages are scans; it needs lit 2.26 or newer") from None
     if not scans:
         return []
     try:

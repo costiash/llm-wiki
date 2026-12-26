@@ -130,6 +130,7 @@ def facts(*reasons: str, picture: bool = False, scan: bool = False, garbled: boo
     ("Figure 1. Bread", facts("sparse-text", picture=True), "Figure 1. Bread is sold", "Figure 1. Bread is sold"),
     ("Figure 1. Bread", facts("sparse-text", picture=True), "Figur", "Figure 1. Bread"),
     ("The end", facts("sparse-text"), None, "The end"),
+    ("Header", facts("vector-text"), "Header and outlined words", "Header and outlined words"),
     ("7KH RYHQ LV", facts("no-text", "garbled", garbled=True), "The oven", "The oven"),
 ])
 def test_which_pages_go_through_recognition(
@@ -174,7 +175,7 @@ def test_a_stamp_or_nonsense_is_no_title(monkeypatch: pytest.MonkeyPatch, what: 
 
 def test_an_older_lit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(pdf, "_parse", lambda *_: [{"page": 1, "text": "x", "text_items": []}])
-    with pytest.raises(UnreadableError, match=r"needs lit 2\.21"):
+    with pytest.raises(UnreadableError, match=r"needs lit 2\.26"):
         pdf.read(b"", Origin("x.pdf"))
 
 
@@ -412,7 +413,7 @@ def test_the_programs_here_are_the_right_ones() -> None:
 
 
 @pytest.mark.parametrize(("code", "why"), [
-    ("print('1.9.0')", "version 1.9.0"), ("print('3.0.0')", "version 3.0.0"),
+    ("print('1.9.0')", "version 1.9.0"), ("print('2.21.5')", "version 2.21.5"), ("print('3.0.0')", "version 3.0.0"),
     ("import os; os.write(1, b'\\xff\\xfe')", "does not start"),
     ("import sys; sys.exit('no node')", "does not start: no node"),
 ])

@@ -59,11 +59,14 @@ class Tool:
     install: str
     needed_for: str
     major: int
+    minimum: tuple[int, ...] = ()
 
 
 TOOLS = (
-    Tool("lit", "npm install -g @llamaindex/liteparse@2", "PDF files (it needs Node 18 or newer)", 2),
-    Tool("trafilatura", "uv tool install 'trafilatura>=2,<3'   (or: pipx install 'trafilatura>=2,<3')", "web pages", 2),
+    Tool("lit", "npm install -g @llamaindex/liteparse@2   (or: uv tool install 'liteparse>=2.26,<3')",
+         "PDF files (npm needs Node 18 or newer)", 2, (2, 26)),
+    Tool("trafilatura", "uv tool install 'trafilatura>=2,<3'   (or: pipx install 'trafilatura>=2,<3')",
+         "web pages", 2),
 )
 
 
@@ -79,8 +82,10 @@ def tool_problem(tool: Tool) -> str | None:
     version = re.search(r"\d+(?:\.\d+)+", result.stdout)
     if result.returncode or version is None:
         return f"does not start: {last_line(result.stderr)}"
-    if int(version[0].split(".")[0]) != tool.major:
-        return f"is version {version[0]}, and llm-wiki needs {tool.major}.x"
+    found = tuple(int(part) for part in version[0].split("."))
+    if found[0] != tool.major or (tool.minimum and found < tool.minimum):
+        need = f"{'.'.join(map(str, tool.minimum))} or newer ({tool.major}.x)" if tool.minimum else f"{tool.major}.x"
+        return f"is version {version[0]}, and llm-wiki needs {need}"
     return None
 
 

@@ -87,15 +87,19 @@ def _second_file(takes: str, *longs: str) -> Callable[[Sequence[str]], Effect]:
 
 def _lit(args: Sequence[str]) -> Effect:
     longs = ("output", "output-dir", "image-output-dir", "format", "image-mode", "table-model", "ocr-server-url",
-             "ocr-backend", "ocr-server-header", "ocr-language", "max-pages", "target-pages", "dpi", "password",
-             "num-workers", "extension")
+             "ocr-backend", "ocr-server-header", "ocr-language", "tessdata-path", "config", "from", "bind",
+             "max-concurrent", "max-pages", "target-pages", "dpi", "password", "num-workers", "extension")
     found, files = options(args, "o", longs)
     folders = _of(found, "output-dir", "image-output-dir")
     if files[:1] == ["batch-parse"]:
         return Effect(files[2:], fills=files[2:])
-    if files[:1] == ["screenshot"] and not _has(found, "o", "output-dir"):
-        folders.append("screenshots")
-    return Effect([*_of(found, "o", "output"), *folders], fills=folders)
+    if files[:1] == ["models"] and files[1:2] in (["pull"], ["rm"]):
+        return Effect(unsure=True)
+    if files[:1] == ["screenshot"]:
+        outs = _of(found, "o", "output-dir") or ["screenshots"]
+        return Effect(outs, fills=outs)
+    return Effect([*_of(found, "o", "output"), *folders], fills=folders, unsure=_has(found, "config"),
+                  asks=_has(found, "config"))
 
 
 def _files(takes: str = "", *longs: str, first: int = 0) -> Callable[[Sequence[str]], Effect]:

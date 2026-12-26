@@ -28,7 +28,7 @@ your project/
 - git 2.29 or newer, and Python 3.10 or newer
 - Claude Code 2.1.354 or newer, and signed in
 - for web pages: `uv tool install 'trafilatura>=2,<3'`
-- for PDF files: `npm install -g @llamaindex/liteparse@2` (it needs Node 18 or newer)
+- for PDF files: `npm install -g @llamaindex/liteparse@2` (LiteParse 2.26 or newer; needs Node 18 or newer), or without Node: `uv tool install 'liteparse>=2.26,<3'`
 
 The installer checks git, Python and the version of Claude Code. In a wiki, `llm-wiki doctor` also checks that you are signed in, and looks for the two programs.
 

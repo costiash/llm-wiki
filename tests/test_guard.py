@@ -292,6 +292,11 @@ git -C raw clone -q https://example.org/lib
 git init -b main wiki/x
 lit batch-parse raw raw/text --no-ocr -q
 cd raw && lit screenshot lee.pdf -q
+lit screenshot raw/a.pdf -o wiki
+lit parse raw/a.pdf --config /tmp/c.json
+LITEPARSE_MODEL_DIR=wiki lit models pull ocria-nano
+export LITEPARSE_MODEL_DIR=wiki; lit models pull ocria-nano
+LITEPARSE_MODEL_DIR=wiki lit models rm ocria-nano
 cp -rT /tmp/r wiki
 printf 'rm %s\n' raw/a.md | sh
 { echo cd raw; echo rm a.md; } | sh
@@ -418,6 +423,7 @@ awk 'BEGIN {{ print "rm raw/a.md" | "sh" }}'
 ln -s .. sub/up && echo x > sub/up/notes/wiki/a.md
 PYTHONPATH=.llm-wiki/llm-wiki.pyz python3 -m llm_wiki op commit --op x --accept-partial
 echo x > /proc/self/cwd/wiki/a.md
+lit parse /tmp/a.pdf --config /tmp/c.json
 """
 ALLOWED = f"""
 ls raw wiki
@@ -436,6 +442,9 @@ diff wiki/a.md {STAGING}/d.md
 sha256sum raw/a.md
 [ -f raw/a.md ] && echo yes
 lit parse raw/a.pdf --format json -o /tmp/x.json
+lit parse --tessdata-path /tmp/tess raw/a.pdf --format json -o /tmp/x.json
+lit models list
+lit models pull ocria-nano
 {TOOL} status
 {TOOL} op begin ingest raw/a.md
 {TOOL} op begin query <<'X' ⏎ Does raw rice > cooked? it's $5 (or not ⏎ X
