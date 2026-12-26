@@ -10,7 +10,7 @@ from pathlib import Path
 from llm_wiki import ops, pages, signoff, sources, state, tx
 from llm_wiki.ask import record as questions
 from llm_wiki.batch import record
-from llm_wiki.errors import WikiError
+from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.log import one_line
 from llm_wiki.paths import Vault
 from llm_wiki.protocol import BATCH, OPERATION
@@ -83,9 +83,14 @@ def last_lint(wiki: Wiki) -> list[str]:
 
 
 def _queued(wiki: Wiki) -> list[str]:
-    count, asked = sum(1 for _ in wiki.vault.queue.glob("*.json")), questions.running(wiki.vault)
-    return [*([f"Answers waiting to be filed: {count}. `/wiki-file-reviewed` goes through them."] if count else []),
-            *([f"Questions from the project being answered: {', '.join(asked)}."] if asked else [])]
+    count = sum(1 for _ in wiki.vault.queue.glob("*.json"))
+    lines = [f"Answers waiting to be filed: {count}. `/wiki-file-reviewed` goes through them."] if count else []
+    try:
+        if asked := questions.running(wiki.vault):
+            lines.append(f"Questions from the project being answered: {', '.join(asked)}.")
+    except RefusedError as error:  # what waits is known all the same
+        lines.append(f"Questions from the project: {one_line(str(error))}.")
+    return lines
 
 
 def _baseline(wiki: Wiki) -> list[str]:

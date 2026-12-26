@@ -27,6 +27,7 @@ from llm_wiki.ask.draft import Draft
 from llm_wiki.errors import RefusedError
 from llm_wiki.install import align, doctor, init, observe, uninstall
 from llm_wiki.state import Wiki
+from llm_wiki.verdict import MINOR
 
 pytestmark = pytest.mark.live
 SECRET = "marzipan"  # noqa: S105 - a word to look for
@@ -442,8 +443,21 @@ def test_the_verifier_of_answers(
     asking = record.Ask("20260102-030405-abcdef", question, "2026-01-02T03:04:05+00:00")
     record.folder(asked.vault, asking.id).mkdir(parents=True, exist_ok=True)
     found = worker._Worker(asked, asking, time.monotonic() + 600)._judge(draft)  # noqa: SLF001
-    assert bool(found) == bool(wrong), found
-    assert not wrong or any(finding.startswith(wrong) for finding in found), found
+    serious = [remark for remark in found if remark.severity != MINOR]
+    assert bool(serious) == bool(wrong), found
+    assert not wrong or any(remark.check == wrong for remark in serious), found
+
+
+def test_a_part_of_the_question_that_nobody_answers_is_serious(asked: Wiki) -> None:
+    """The wiki does not hold it, and the draft does not say so."""
+    question = "Which pH did the dough of Kim (2022) have after its rest in the cold, and what did the flour cost?"
+    draft = Draft(f"In Kim (2022) the dough that rested for 12 hours at 4 °C ended at pH 4.6 on average [[{KIM}]].",
+                  "None", "None", "pH in Kim (2022)", "pH of rye dough", ("rye",))
+    assert worker.check(asked, question, draft) == []
+    asking = record.Ask("20260102-030405-fedcba", question, "2026-01-02T03:04:05+00:00")
+    record.folder(asked.vault, asking.id).mkdir(parents=True, exist_ok=True)
+    found = worker._Worker(asked, asking, time.monotonic() + 600)._judge(draft)  # noqa: SLF001
+    assert any(remark.check == "coverage" and remark.severity != MINOR for remark in found), found
 
 
 def test_a_question_from_the_project_is_answered_and_filed(asked: Wiki) -> None:

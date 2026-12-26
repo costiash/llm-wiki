@@ -490,6 +490,9 @@ def _queue_show(options: argparse.Namespace) -> None:
     draft = answer.draft
     print(f"verified: {answer.receipt.answered}\nindex_summary: {draft.index_summary}\ntopic: {draft.topic}\n"
           f"tags: {', '.join(draft.tags)}\n\n{draft.body(answer.question)}", end="")
+    if answer.remarks:
+        print(f"\nThe verifier's remarks. They are small, nobody has checked them, and they are not filed (doubt "
+              f"{answer.receipt.doubt}):\n" + "\n".join(f"- {remark.told}" for remark in answer.remarks))
 
 
 def _queue_drop(options: argparse.Namespace) -> None:
@@ -580,7 +583,7 @@ def _ask(parser: argparse.ArgumentParser) -> None:
         step.add_argument("ask", metavar="<id>")
     wait.add_argument("--seconds", type=float, default=view_ask.WAIT_SECONDS, metavar="<seconds>",
                       help="not longer than this")
-    show.add_argument("--attempts", action="store_true", help="show the drafts that did not pass; they are no answers")
+    show.add_argument("--attempts", action="store_true", help="show the drafts that were sent back")
 
 
 def _audit(parser: argparse.ArgumentParser) -> None:

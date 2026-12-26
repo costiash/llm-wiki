@@ -6,12 +6,13 @@ import contextlib
 import re
 import shutil
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from llm_wiki import keeper, protocol, state
+from llm_wiki.ask.doubt import Weighed
 from llm_wiki.ask.draft import Verified
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.log import one_line
@@ -22,11 +23,12 @@ ID = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{6}")
 KEEP_DAYS = 30
 TOO_LATE = "the worker was still not done long after its time was over, and was stopped"
 CODE, VERIFIER, CHANGED = "the code checks", "the verifier", "changed pages"
+WENT_OUT = "went out in the end"  # it was sent back for small things only, and no better one came
 
 
 @dataclass(frozen=True)
 class Attempt:
-    """A draft that did not become the answer, and why."""
+    """A draft that was sent back, and why."""
 
     draft: Mapping[str, object]
     found_by: str
@@ -46,6 +48,7 @@ class Ask:
     # When its worker began, by a clock that nobody can set and that stands still while the machine sleeps.
     tick: float | None = None
     audit: str = ""  # the audit that it is asked for, if any
+    weighed: list[int] = field(default_factory=list)  # what doubt.Weighed says about its first draft, if one was judged
 
     def move(self, to: str) -> None:
         self.state = ASK.move(self.state, to)
@@ -98,7 +101,9 @@ def _is_sound(ask: Ask) -> bool:
         isinstance(attempt.draft, dict) and isinstance(attempt.found_by, str) and isinstance(attempt.problems, list)
         and all(isinstance(text, str) for text in attempt.problems) for attempt in ask.attempts) and (
         ask.state != protocol.REFUSED or ask.reason in protocol.REASONS) and (
-        ask.tick is None or type(ask.tick) in {int, float})
+        ask.tick is None or type(ask.tick) in {int, float}) and isinstance(ask.weighed, list) and (
+        not ask.weighed or ([type(number) for number in ask.weighed] == [int, int]
+                            and all(0 <= number < 10**9 for number in ask.weighed)))
 
 
 def save_answer(vault: Vault, answer: Verified) -> None:
@@ -125,18 +130,32 @@ def is_worked_on(vault: Vault, ask: str) -> bool:
 
 
 def running(vault: Vault) -> list[str]:
-    """Return the questions whose worker lives."""
-    return [path.name for path in sorted(vault.asks.glob("*")) if ID.fullmatch(path.name)
-            and is_worked_on(vault, path.name)]
+    """Return the questions whose worker lives. What needs to know that must not go on if nobody can tell."""
+    try:
+        return [path.name for path in sorted(vault.asks.iterdir()) if ID.fullmatch(path.name)
+                and is_worked_on(vault, path.name)]
+    except FileNotFoundError:
+        return []
+    except OSError as error:  # it can belong to somebody else
+        raise RefusedError(f"nobody can tell whether the question in {error.filename or vault.asks} is being answered "
+                           f"({error.strerror}). Look at who owns that folder") from error
+
+
+def _every(vault: Vault) -> Iterator[Ask]:
+    for path in sorted(vault.asks.glob("*")):
+        # One can be forgotten right now, be damaged, or belong to somebody else.
+        with contextlib.suppress(WikiError, OSError):
+            yield load(vault, path.name)
 
 
 def asked_for(vault: Vault, audit: str) -> list[Ask]:
     """Return the questions of an audit, the first one first. This is written where its session cannot write."""
-    found = []
-    for path in sorted(vault.asks.glob("*")):
-        with contextlib.suppress(WikiError):  # one that is forgotten right now, or damaged and somebody else's
-            found.append(load(vault, path.name))
-    return [ask for ask in found if ask.audit == audit]
+    return [ask for ask in _every(vault) if ask.audit == audit]
+
+
+def weighed(vault: Vault, but: str) -> list[Weighed]:
+    """Return what verifiers found in the first drafts of the questions of the last days."""
+    return [Weighed(*ask.weighed) for ask in _every(vault) if ask.weighed and ask.id != but]
 
 
 def forget_old(vault: Vault) -> None:

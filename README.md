@@ -99,7 +99,7 @@ In a session of the **wiki**:
 | `/wiki-file-reviewed` | go through the answers that the project asked for, and file or decline each. They are checked once more; a serious finding stops an answer, and about a minor one you decide |
 | `/wiki-lint` | find what went wrong over time, repair it, and ask you about the rest |
 
-If the wiki does not know something, it says so. If the second session still finds something wrong after three tries, you get no answer, and the reason. That happens most with a very wide question to a large wiki: ask for less at once, or use `/wiki-audit`, which splits it.
+If the wiki does not know something, it says so. Small things that the second session remarks come with the answer, so that you can judge them yourself; [docs/doubt.md](docs/doubt.md) says how many of them are normal. If it finds something serious, the answer goes back to its writer. If that is still so after three tries, you get no answer, and the reason. That happens most with a very wide question to a large wiki: ask for less at once, or use `/wiki-audit`, which splits it.
 
 In a terminal, in the project's folder or in the wiki's: `llm-wiki status` shows what is in the wiki and what is open, and `llm-wiki doctor` checks everything it depends on. If the wiki is busy, `llm-wiki locks` says who works on it, since when, and how that ends. `llm-wiki history <page>` tells how a page came to be: from which source or question, which models wrote and checked it, what they found, and whether somebody changed it past the tool. `llm-wiki --help` lists the other commands.
 

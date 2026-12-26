@@ -6,7 +6,7 @@ import itertools
 import json
 import re
 import unicodedata
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
@@ -23,6 +23,8 @@ _TEXTS = {
     "index_summary": "one line that says what the answer is about, without [[links]]",
     "topic": "two to five words that name the subject",
 }
+_LINK = re.compile(r"\[\[([^\[\]|]*)(?:\|[^\[\]]*)?\]\]")
+_LONGEST_REMARK = 600
 _UNSEEN = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f]")
 SCHEMA: dict[str, object] = {
     "type": "object",
@@ -56,6 +58,10 @@ class Draft:
             texts["factual_grounding"] = ""
         lines = {name: log.one_line(texts[name]) for name in ("index_summary", "topic")}
         return cls(**{**texts, **lines}, tags=tuple(map(log.one_line, data["tags"])))
+
+    @property
+    def words(self) -> int:
+        return sum(len(text.split()) for text in (self.factual_grounding, self.synthesis, self.caveats))
 
     @property
     def says_something(self) -> bool:
@@ -109,8 +115,39 @@ def _tag(text: str) -> str:
     return "-".join(schema.words(text))
 
 
-def digest(question: str, draft: Draft) -> str:
-    return state.sha256(state.dump_json({"question": question, **asdict(draft)}))
+@dataclass(frozen=True)
+class Remark:
+    """One thing that the verifier found in a draft."""
+
+    check: str  # one of worker.CHECKS
+    severity: str  # verdict.CRITICAL or verdict.MINOR
+    problem: str
+    page: str = ""
+    evidence: str = ""
+
+    @classmethod
+    def read(cls, data: object) -> Remark:
+        if not isinstance(data, dict) or set(data) != set(cls.__dataclass_fields__) or not all(
+                isinstance(text, str) for text in data.values()):
+            raise ValueError("a remark that does not have the right form")
+        return cls(**data)
+
+    def __str__(self) -> str:
+        place = f"{self.page}: " if self.page else ""
+        evidence = f" (evidence: {self.evidence})" if self.evidence else ""
+        return f"{self.check}: {self.severity}: {place}{self.problem}{evidence}"
+
+    @property
+    def told(self) -> str:
+        """What the one who asked gets of it: one line without links, because nobody has checked it."""
+        text = log.one_line(_LINK.sub(r"\1", f"{self.page}: {self.problem}" if self.page else self.problem))
+        return text if len(text) <= _LONGEST_REMARK else f"{text[:_LONGEST_REMARK].rstrip()} …"
+
+
+def digest(question: str, draft: Draft, remarks: Sequence[Remark] = ()) -> str:
+    """Return the hash of an answer. An answer cannot lose the remarks that belong to it."""
+    remarked = {"remarks": [asdict(remark) for remark in remarks]} if remarks else {}
+    return state.sha256(state.dump_json({"question": question, **asdict(draft), **remarked}))
 
 
 @dataclass(frozen=True)
@@ -118,11 +155,12 @@ class Receipt:
     """Says which answer to which question was verified, against which pages."""
 
     ask: str
-    answer: str  # hash of the question and the draft
+    answer: str  # hash of the question, the draft and the remarks
     pages: Mapping[str, str]  # every cited page -> its hash while the answer was made
     models: Mapping[str, str]
     attempts: int
     answered: str
+    doubt: float = 0.0  # see doubt.py
 
     @classmethod
     def read(cls, data: object) -> Receipt:
@@ -131,12 +169,13 @@ class Receipt:
         except TypeError:
             receipt = None
         if receipt is None or not all(isinstance(text, str) for text in (receipt.ask, receipt.answer, receipt.answered)
-                                      ) or not isinstance(receipt.pages, dict) or not receipt.pages:
+                                      ) or not isinstance(receipt.pages, dict) or not receipt.pages or type(
+                                          receipt.doubt) not in {int, float}:
             raise ValueError("a receipt that does not have the right form")
         return receipt
 
-    def is_for(self, ask: str, question: str, draft: Draft) -> bool:
-        return self.ask == ask and self.answer == digest(question, draft)
+    def is_for(self, ask: str, question: str, draft: Draft, remarks: Sequence[Remark] = ()) -> bool:
+        return self.ask == ask and self.answer == digest(question, draft, remarks)
 
 
 @dataclass(frozen=True)
@@ -147,18 +186,24 @@ class Verified:
     question: str
     draft: Draft
     receipt: Receipt
+    remarks: tuple[Remark, ...] = ()  # small things that the verifier found, and that did not send it back
 
     @classmethod
     def read(cls, ask: str, data: Mapping[str, object]) -> Verified:
         """ValueError if this is not an answer that was verified in this form."""
         question = data.get("question")
         draft, receipt = Draft.read(data.get("draft")), Receipt.read(data.get("receipt"))
-        if not isinstance(question, str) or not receipt.is_for(ask, question, draft):
+        said = data.get("remarks", [])
+        if not isinstance(said, list):
+            raise ValueError("remarks that do not have the right form")  # noqa: TRY004 - the file is wrong, not the code
+        remarks = tuple(map(Remark.read, said))
+        if not isinstance(question, str) or not receipt.is_for(ask, question, draft, remarks):
             raise ValueError("the answer is not the one that its receipt is for")
         if set(receipt.pages) != set(draft.cites(question)):
             raise ValueError("the receipt names other pages than the answer cites")
-        return cls(ask, question, draft, receipt)
+        return cls(ask, question, draft, receipt, remarks)
 
     def dump(self) -> bytes:
         return state.dump_json({"question": self.question, "draft": asdict(self.draft),
-                                "receipt": asdict(self.receipt)})
+                                "receipt": asdict(self.receipt),
+                                "remarks": [asdict(remark) for remark in self.remarks]})

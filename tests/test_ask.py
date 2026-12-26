@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 import os
 import re
 import shlex
@@ -34,9 +35,10 @@ from llm_wiki import (
     tx,
     verify,
 )
-from llm_wiki.ask import record, view, worker
-from llm_wiki.ask.draft import Draft, Verified
+from llm_wiki.ask import doubt, record, view, worker
+from llm_wiki.ask.draft import Draft, Remark, Verified
 from llm_wiki.errors import RefusedError, WikiError
+from llm_wiki.install import upgrade
 from llm_wiki.session import stop_marked
 from llm_wiki.state import Wiki
 
@@ -48,9 +50,17 @@ ANSWER: dict[str, Any] = {
     "tags": ["Bread", "7"],
 }
 CLEAN: dict[str, Any] = {**dict.fromkeys(worker.CHECKS, worker.CLEAN), "findings": []}
-FINDING = {"check": "citations", "page": SOURCE, "problem": "It says 5 hours", "evidence": "4 / 5"}
+FINDING = {"check": "citations", "severity": "critical", "page": SOURCE, "problem": "It says 5 hours",
+           "evidence": "4 / 5"}
 NOT_CLEAN = {**CLEAN, "citations": worker.NOT_CLEAN, "findings": [FINDING]}
 Behave = Callable[..., None]
+
+
+def small(count: int) -> dict[str, Any]:
+    """A verdict that has only minor findings."""
+    return {**CLEAN, "coverage": worker.NOT_CLEAN, "findings": [
+        {**FINDING, "check": "coverage", "severity": "minor", "problem": f"Say more about [[{YEAST}|this]] {number}"}
+        for number in range(count)]}
 
 
 def gives(data: object, **fields: object) -> dict[str, Any]:
@@ -131,7 +141,7 @@ def test_a_checked_answer_gets_out_and_into_the_queue(wiki: Wiki, play: Behave) 
     gives({**CLEAN, "staleness": worker.NOT_CLEAN}),
     gives({**CLEAN, "staleness": worker.NOT_CLEAN, "findings": None}),
 ], ids=["not clean", "clean with a finding", "clean with an empty finding", "without saying why", "half a verdict"])
-def test_whatever_the_verifier_finds_sends_the_draft_back(wiki: Wiki, play: Behave, verdict: dict[str, Any]) -> None:
+def test_a_critical_finding_sends_the_draft_back(wiki: Wiki, play: Behave, verdict: dict[str, Any]) -> None:
     play(verifier=[verdict])
     said = ask(wiki)
     assert (said["state"], said["reason"]) == (protocol.REFUSED, protocol.NOT_VERIFIED)
@@ -142,6 +152,194 @@ def test_whatever_the_verifier_finds_sends_the_draft_back(wiki: Wiki, play: Beha
     nothing_got_out(wiki)
     shown = view.attempts(record.load(wiki.vault, said["ask"]))
     assert shown.count("=== NOT VERIFIED") == 3
+
+
+def test_small_remarks_go_out_with_the_answer(wiki: Wiki, play: Behave) -> None:
+    play(verifier=[gives(small(2))])
+    said = ask(wiki)
+    assert said["state"] == protocol.ANSWERED
+    assert said["remarks"] == [f"{SOURCE}: Say more about {YEAST} 0", f"{SOURCE}: Say more about {YEAST} 1"]
+    assert said["doubt"] > 0
+    assert len(calls(wiki, AUTHOR)) == 1
+    assert f"- {said['remarks'][1]}" in cli(wiki, "queue", "show", said["ask"])[1]["text"]
+    assert "4 / 5" not in json.dumps(said), "the evidence is for the author and for a person"
+
+
+def test_too_many_small_remarks_send_a_draft_back_but_not_for_ever(wiki: Wiki, play: Behave) -> None:
+    play(verifier=[gives(small(9)), gives(small(9)), gives(small(8))])
+    said = ask(wiki)
+    assert said["state"] == protocol.ANSWERED, "nobody is left without an answer because of small things"
+    assert len(said["remarks"]) == 8
+    assert said["doubt"] >= doubt.TOO_MANY
+    assert [len(attempt.problems) for attempt in record.load(wiki.vault, said["ask"]).attempts] == [9, 9]
+    assert "Say more" in calls(wiki, AUTHOR)[1]["stdin"]
+
+
+@pytest.mark.parametrize(("author", "verifier"), [
+    ([answer(caveats=f"Better, see {YEAST}.")], []),
+    ([gives(None, exit=1)], []),
+    ([answer(caveats="Better.")], [gives(CLEAN, exit=1)]),
+    ([answer(factual_grounding=""), gives(None, exit=1)], [gives(small(1))]),
+    ([answer(factual_grounding="")], [gives(CLEAN)]),
+    ([answer(caveats=f"See [[{YEAST}]]."), gives(None, exit=1)], [gives(CLEAN, run=f"echo x >> wiki/{YEAST}.md")]),
+], ids=["code refuses it then", "the author breaks", "the verifier breaks", "the next one says nothing, wrongly",
+        "the next one says nothing", "a page that only the next one cites changes"])
+def test_a_repair_that_fails_costs_nobody_the_answer(
+    wiki: Wiki, play: Behave, author: list[dict[str, Any]], verifier: list[dict[str, Any]],
+) -> None:
+    play([answer(), *author], [gives(small(9)), *verifier])
+    said = ask(wiki)
+    assert said["state"] == protocol.ANSWERED
+    assert said["caveats"] == ANSWER["caveats"]
+    assert len(said["remarks"]) == 9
+    assert record.load_answer(wiki.vault, said["ask"]).receipt.attempts == 1
+    shown = view.attempts(record.load(wiki.vault, said["ask"]))
+    assert "=== draft 1, sent back for small things only. It is the answer" in shown
+    assert "NOT VERIFIED, draft 1" not in shown
+    assert "NOT VERIFIED, draft 2" in shown or len(author) == 1 or not verifier
+    assert len(list(queue.waiting(wiki.vault))) == 1
+
+
+def test_a_serious_finding_in_a_repair_counts_for_the_draft_before(wiki: Wiki, play: Behave) -> None:
+    """The author keeps the sentences that nothing was found about, so the first verifier may have missed it."""
+    play([answer()], [gives(small(9)), gives(NOT_CLEAN)])
+    assert ask(wiki)["reason"] == protocol.NOT_VERIFIED
+    nothing_got_out(wiki)
+
+
+@pytest.mark.parametrize("out", [True, False])
+def test_a_worker_that_dies_while_a_spare_goes_out(wiki: Wiki, play: Behave, out: bool) -> None:  # noqa: FBT001
+    """The list of drafts calls it the answer only if it is one."""
+    play([answer(), gives(None, exit=1)], [gives(small(9))])
+    said = ask(wiki)
+    asked = record.load(wiki.vault, said["ask"])
+    asked.state = protocol.JUDGING  # that it ended was not written down any more
+    record.save(wiki.vault, asked)
+    if not out:
+        wiki.vault.queued(asked.id).unlink()
+    ended = view.wait(wiki, asked.id, 0)
+    assert ended.state == (protocol.ANSWERED if out else protocol.REFUSED)
+    assert ("It is the answer" in view.attempts(ended)) is out
+    assert ("NOT VERIFIED, draft 1, sent back by the verifier" in view.attempts(ended)) is not out
+
+
+def test_a_spare_answer_whose_pages_changed_does_not_go_out(wiki: Wiki, play: Behave) -> None:
+    play([answer(), gives(None, run=f"echo x >> wiki/{SOURCE}.md", exit=1)], [gives(small(9))])
+    assert ask(wiki)["reason"] == protocol.INFRA
+    nothing_got_out(wiki)
+
+
+@pytest.mark.skipif(not os.geteuid(), reason="nothing is closed to root")
+def test_a_folder_that_nobody_can_open_stops_no_question(wiki: Wiki, play: Behave) -> None:
+    other = record.folder(wiki.vault, "20260101-000000-abcdef")
+    other.mkdir(parents=True)
+    (other / "ask.json").write_text("{}")
+    try:
+        for path in (other / "ask.json", other):
+            path.chmod(0)
+            play()
+            said = ask(wiki)
+            assert said["state"] == protocol.ANSWERED, said
+            assert cli(wiki, "locks")[0] == 0
+            shown = status.text(wiki)
+            assert "Answers waiting to be filed: 1." in shown
+            assert ("nobody can tell whether the question in" in shown) == (path == other)
+            assert "Damaged" not in shown
+            shutil.rmtree(record.folder(wiki.vault, said["ask"]))
+            wiki.vault.queued(said["ask"]).unlink()  # the next one has the same id
+        with pytest.raises(RefusedError, match=f"nobody can tell whether the question in .*{other.name}"):
+            upgrade.refuse_if_busy(wiki.vault)  # its worker can be running from the files that would be replaced
+        wiki.vault.asks.chmod(0)
+        with pytest.raises(RefusedError, match="nobody can tell"):
+            upgrade.refuse_if_busy(wiki.vault)
+    finally:
+        wiki.vault.asks.chmod(0o700)
+        other.chmod(0o700)
+
+
+def test_a_draft_that_only_says_nothing_is_there_has_no_small_remarks(wiki: Wiki, play: Behave) -> None:
+    play([answer(factual_grounding="")], [gives(small(1))])
+    assert ask(wiki)["reason"] == protocol.NOT_VERIFIED
+
+
+def test_an_answer_cannot_lose_its_remarks(wiki: Wiki, play: Behave) -> None:
+    play(verifier=[gives(small(1))])
+    asked = ask(wiki)["ask"]
+    path = record.folder(wiki.vault, asked) / "answer.json"
+    whole = json.loads(path.read_text())
+    bad: list[object] = [[], None, "x", ["x"], [{}], [{**whole["remarks"][0], "problem": "Fine"}], whole["remarks"] * 2]
+    for remarks in bad:
+        path.write_text(json.dumps({**whole, "remarks": remarks}))
+        with pytest.raises(WikiError, match=r"answer|remark"):
+            record.load_answer(wiki.vault, asked)
+    path.write_text(json.dumps({name: value for name, value in whole.items() if name != "remarks"}))
+    with pytest.raises(WikiError, match="answer"):
+        record.load_answer(wiki.vault, asked)
+
+
+def test_an_answer_from_before_there_were_remarks_is_still_good(wiki: Wiki, play: Behave) -> None:
+    play()
+    asked = ask(wiki)["ask"]
+    path = record.folder(wiki.vault, asked) / "answer.json"
+    whole = json.loads(path.read_text())
+    del whole["remarks"], whole["receipt"]["doubt"]
+    path.write_text(json.dumps(whole))
+    assert record.load_answer(wiki.vault, asked).remarks == ()
+
+
+def test_what_a_remark_says_is_one_plain_line() -> None:
+    told = Remark("citations", "minor", f"See [[{SOURCE}|that]]\n\x1b[2J# and\t[[{YEAST}]] " + "x" * 999, "a").told
+    assert told.startswith(f"a: See {SOURCE} [2J# and {YEAST} x")
+    assert len(told) < 700
+
+
+# How many small remarks are normal
+
+
+def test_doubt_is_the_chance_of_so_many_remarks() -> None:
+    usual = [doubt.doubt(doubt.Weighed(count, 1000)) for count in range(40)]
+    assert usual[0] == 0
+    assert usual == sorted(usual)
+    # With 4 remarks expected: 1 - e^-4 * (1 + 4 + 8 + 32/3), and so on.
+    for count, chance in ((1, 1 - math.exp(-4)), (4, 1 - math.exp(-4) * (1 + 4 + 8 + 32 / 3))):
+        assert usual[count] <= -math.log10(chance) < usual[count] + 0.01, "it is never rounded up"
+    assert doubt.doubt(doubt.Weighed(9, 1361)) == 0.99, "it is 0.996, and must not look like 1"
+    assert doubt.doubt(doubt.Weighed(8, 1300)) < doubt.TOO_MANY < doubt.doubt(doubt.Weighed(8, 1000)) < 2
+    assert doubt.doubt(doubt.Weighed(5000, 10)) == doubt.doubt(doubt.Weighed(150, 10)) == 99, "JSON has no infinity"
+    assert doubt.doubt(doubt.Weighed(1, 0)) == doubt.doubt(doubt.Weighed(1, 250)) < doubt.TOO_MANY
+
+
+def test_the_documentation_says_when_doubt_reaches_its_limit() -> None:
+    text = (Path(__file__).parents[1] / "docs" / "doubt.md").read_text()
+    rows = re.findall(r"^\| ([\d,]+) \| (\d+) \|$", text, re.MULTILINE)
+    assert len(rows) == 4
+    for words, remarks in rows:
+        length = int(words.replace(",", ""))
+        assert [doubt.doubt(doubt.Weighed(int(remarks) - less, length)) >= doubt.TOO_MANY for less in (0, 1)] == [
+            True, False], words
+
+
+def test_doubt_learns_what_is_usual_here_but_not_everything() -> None:
+    many, none = [doubt.Weighed(8, 1000)] * 10, [doubt.Weighed(0, 1000)] * 500
+    assert doubt.usual([]) == doubt.USUAL
+    assert doubt.usual(many) == pytest.approx(doubt.USUAL * 1.5)
+    assert doubt.usual([doubt.Weighed(90, 1000)] * 500) == doubt.USUAL * 2
+    assert doubt.usual(none) == doubt.USUAL / 2
+    this = doubt.Weighed(9, 1000)
+    assert doubt.doubt(this, many) < doubt.doubt(this) < doubt.doubt(this, none)
+
+
+def test_only_first_drafts_teach_what_is_usual(wiki: Wiki, play: Behave) -> None:
+    play(verifier=[gives({**small(3), "findings": [FINDING, *small(3)["findings"]]}), gives(small(1))])
+    first = ask(wiki)["ask"]
+    [seen] = record.weighed(wiki.vault, but="")
+    assert seen.remarks == 3
+    assert seen.words == Draft.read(ANSWER).words
+    assert record.weighed(wiki.vault, but=first) == []
+    path = record.folder(wiki.vault, first) / "ask.json"
+    for bad in ([10**400, 1], [1], [1, "2"], [True, 1], [-1, 5], "ab", None, [1, 2, 3]):
+        path.write_text(json.dumps({**json.loads(path.read_text()), "weighed": bad}))
+        assert record.weighed(wiki.vault, but="") == [], "a damaged one teaches nothing"
 
 
 @pytest.mark.parametrize("verdict", [
@@ -162,6 +360,8 @@ def test_whatever_the_verifier_finds_sends_the_draft_back(wiki: Wiki, play: Beha
     gives({**CLEAN, "findings": {}}),
     gives({**CLEAN, "findings": ["none"]}),
     gives({**CLEAN, "findings": [{}]}),
+    gives({**CLEAN, "findings": [{**FINDING, "severity": "small"}]}),
+    gives({**CLEAN, "findings": [{name: text for name, text in FINDING.items() if name != "severity"}]}),
     gives({**CLEAN, "note": "I could not open the pages"}),
 ])
 def test_what_is_no_verdict_never_lets_an_answer_out(wiki: Wiki, play: Behave, verdict: dict[str, Any]) -> None:
@@ -467,9 +667,9 @@ def test_a_worker_that_dies_after_its_last_step(
 
 
 def worker_of(asked: str) -> int:
-    found = subprocess.run(["pgrep", "-af", f"llm-wiki.pyz ask work {asked}"], capture_output=True, text=True,
+    found = subprocess.run(["pgrep", "-f", f"llm-wiki.pyz ask work {asked}"], capture_output=True, text=True,
                            check=True)
-    return int(re.findall(r"^(\d+) .*ask work", found.stdout, re.MULTILINE)[0])
+    return int(found.stdout.split()[0])
 
 
 def test_a_worker_is_asked_to_end(wiki: Wiki, play: Behave) -> None:
@@ -626,6 +826,16 @@ def test_an_answer_is_filed_word_for_word(wiki: Wiki, queued: str, judged: Behav
     assert f"Asked from the project: {queued}" in entry.lines
     with pytest.raises(RefusedError, match="no answer"):
         filing.begin(wiki, queued)
+
+
+def test_remarks_are_not_filed_but_the_history_has_them(wiki: Wiki, play: Behave, judged: Behave) -> None:
+    play(verifier=[gives(small(1))])
+    begun = filing.begin(wiki, ask(wiki)["ask"])
+    judged(wiki, begun.operation.id)
+    ops.commit(wiki, begun.operation.id)
+    assert "Say more" not in wiki.vault.page(begun.page).read_text()
+    told = cli(wiki, "history", begun.page)[1]["text"]
+    assert f"given out with this remark: {SOURCE}: Say more about {YEAST} 0" in told
 
 
 @pytest.mark.parametrize("change", [

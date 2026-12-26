@@ -10,5 +10,5 @@ For everything in `wiki/derived/`, and for every answer from this wiki. Whoever 
 
 How much a break weighs:
 
-- **Critical:** a claim its page does not support, a number that is not there, a claim under `## Factual grounding` without any link, a conclusion presented as a finding of a source, a conclusion without grounds on the page, a contradiction with another page that is not mentioned.
-- **Minor:** a hedge lost without changing the meaning, a sentence in the wrong one of the two sections that is otherwise right, a page on nearly the same question that is not named, a gap that is not mentioned, a sentence that can be read as saying something else than the page.
+- **Critical:** a claim its page does not support, a number that is not there, a claim under `## Factual grounding` without any link, a conclusion presented as a finding of a source, a conclusion without grounds on the page, a contradiction with another page that is not mentioned, a part of the question that is neither answered nor named as missing, a page that may be out of date presented as certain.
+- **Minor:** a hedge lost without changing the meaning, a sentence in the wrong one of the two sections that is otherwise right, a page on nearly the same question that is not named, any other gap that is not mentioned, a sentence that can be read as saying something else than the page.

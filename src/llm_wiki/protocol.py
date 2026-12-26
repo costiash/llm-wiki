@@ -136,7 +136,7 @@ ASK = Machine("A question", {
                     (JUDGING, WRITING, REFUSED), "the same"),
     JUDGING: State("a second session compares the draft with the pages", (WRITING, ANSWERED, REFUSED),
                    "the same. If the answer is in the queue already, it was verified and stays there"),
-    ANSWERED: State("the verifier found nothing; the answer has a receipt and waits in the queue to be filed"),
+    ANSWERED: State("the verifier found nothing serious; the answer has a receipt and waits in the queue to be filed"),
     REFUSED: State("there is no verified answer, and the reason is written down"),
 })
 

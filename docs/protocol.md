@@ -128,16 +128,18 @@ What kind of trouble it was is decided in one place, also when a verifier had it
 A question from outside the wiki is answered by a worker of its own. What its author session says is a draft, and stays one until all of this holds:
 
 1. The page it would become passes every check that a filed page passes, and names the cited pages that are out of date.
-2. A second session, started for this draft alone, ended in good order and gave a verdict in the right form, with all four of coverage, staleness, citations and contradictions clean and no finding.
+2. A second session, started for this draft alone, ended in good order and gave a verdict in the right form, with no critical finding under any of coverage, staleness, citations and contradictions, and not unusually many minor ones ([how many that is](doubt.md)).
 3. No cited page has changed since before the author began. If one has, the attempt is void and does not count; after three of those the answer is `busy`.
 
-The verifier gets everything that is kept: the text, and the summary, the topic and the tags that the wiki's lists show. A verdict that says "not clean" counts even if the rest of it cannot be read; another verifier is asked only when one gave no verdict at all.
+The verifier gets everything that is kept: the text, and the summary, the topic and the tags that the wiki's lists show. A finding is critical if somebody who only has the answer would believe or do something that the pages do not support; one is enough to send the draft back. Minor findings go out with the answer, as `remarks`: nobody has checked them, and they are not filed. If there are unusually many, the author gets the draft back too, but only as long as there is a try left. Small things alone never leave anybody without an answer: if the author breaks or the time runs out, the draft from before goes out with its remarks. If a verifier finds something critical in a later draft that answers the question it does not, because the same sentence can stand in the old one.
 
-"The wiki has nothing about it" is a claim too, so the second session checks it like an answer.
+A verdict that says "not clean" without saying why counts as critical, even if the rest of it cannot be read; another verifier is asked only when one gave no verdict at all.
+
+"The wiki has nothing about it" is a claim too, so the second session checks it like an answer. Here every finding sends it back, also a minor one.
 
 Nothing that a session wrote gets out in another way. With "no answer" the one who asked gets fixed sentences only; the drafts, the findings and what a broken session said are for a person (`ask show <id> --attempts`, and `worker.log` of the question).
 
-Then the answer gets a receipt with the hashes of the question, the answer and every cited page. `ask wait`, `ask show`, `queue show` and `op begin file` read an answer only together with its receipt, and refuse one that does not fit. Filing takes the text from the queue; nobody types it again.
+Then the answer gets a receipt with the hashes of the question, the answer with its remarks, and every cited page. `ask wait`, `ask show`, `queue show` and `op begin file` read an answer only together with its receipt, and refuse one that does not fit. Filing takes the text from the queue; nobody types it again.
 
 The reasons for "no answer" are:
 
@@ -214,5 +216,5 @@ The reasons for "no answer" are:
 | writing | a session reads the wiki and drafts the answer | checking, refused | the same |
 | checking | code checks the draft: its form, its links, and whether a page it cites is out of date | judging, writing, refused | the same |
 | judging | a second session compares the draft with the pages | writing, answered, refused | the same. If the answer is in the queue already, it was verified and stays there |
-| answered | the verifier found nothing; the answer has a receipt and waits in the queue to be filed | (end) | nothing: it had ended |
+| answered | the verifier found nothing serious; the answer has a receipt and waits in the queue to be filed | (end) | nothing: it had ended |
 | refused | there is no verified answer, and the reason is written down | (end) | nothing: it had ended |

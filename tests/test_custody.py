@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -186,6 +187,7 @@ def test_where_the_wiki_is_does_not_get_into_the_history(
     assert ".work/ops/" in str(steps(wiki)[-1]["objections"])
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="a disk there takes no such name")
 def test_a_draft_with_half_a_letter_in_its_name_is_named(wiki: Wiki, begun: Operation) -> None:  # noqa: F811
     (wiki.vault.staging(begun.id) / os.fsdecode(b"caf\xe9.md")).write_text("x")
     with pytest.raises(RefusedError, match="rounds left: 2"):

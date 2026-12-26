@@ -177,6 +177,7 @@ def _writing(done: Mapping[str, Any]) -> Iterator[str]:
         yield (f"answered on {_text(answer.get('answered'))[:16].replace('T', ' ')} by a session of its own "
                f"({_text(by.get('author'))}), checked by another one ({_text(by.get('verifier'))}), after "
                f"{_text(answer.get('attempts'))} draft(s)")
+        yield from (f"it was given out with this remark: {_text(remark)}" for remark in _list(answer.get("remarks")))
     elif done.get("queued"):
         yield "a session of its own wrote it, as an answer to the project"
     elif done.get("session") and done.get("kind") == "ingest":

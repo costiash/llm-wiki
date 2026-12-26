@@ -17,7 +17,7 @@ from conftest import DERIVED, PROOFING, SOURCE, YEAST, page
 
 from llm_wiki import audit, audit_page, audit_style, cli, markup, named, praise, protocol, state
 from llm_wiki.ask import record
-from llm_wiki.ask.draft import Draft, Receipt, Verified, digest
+from llm_wiki.ask.draft import Draft, Receipt, Remark, Verified, digest
 from llm_wiki.errors import RefusedError
 from llm_wiki.state import Wiki
 
@@ -49,13 +49,15 @@ WITH_CODE = (f"{ANSWER}\n{AGAINST}\n- The timer stops after 2 hours, and the stu
              f"`src/oven.py:2`\n\n{MISSING}\n- The warmth that yeast needs [[{YEAST}]]\n")
 
 
-def answered(wiki: Wiki, name: str, question: str, grounding: str, caveats: str = "None") -> None:
+def answered(  # noqa: PLR0913
+    wiki: Wiki, name: str, question: str, grounding: str, caveats: str = "None", *, remarks: tuple[Remark, ...] = (),
+) -> None:
     """Put down a question with a checked answer."""
     draft = Draft(grounding, "None", caveats, "Rising", "rising", ("bread",))
     cited = {slug: state.sha256(wiki.vault.page(slug).read_bytes()) for slug in draft.cites(question)}
-    receipt = Receipt(name, digest(question, draft), cited, {}, 1, "2026-01-02T03:14:05+00:00")
+    receipt = Receipt(name, digest(question, draft, remarks), cited, {}, 1, "2026-01-02T03:14:05+00:00")
     record.folder(wiki.vault, name).mkdir(parents=True)
-    record.save_answer(wiki.vault, Verified(name, question, draft, receipt))
+    record.save_answer(wiki.vault, Verified(name, question, draft, receipt, remarks))
     record.save(wiki.vault, record.Ask(name, question, "2026-01-02T03:04:05+00:00", protocol.ANSWERED))
 
 
@@ -843,6 +845,56 @@ def test_what_a_session_wrote_cannot_do_anything_on_the_page(steps: Steps) -> No
         assert (attributes.get("href") or "#").startswith(("#", "../../../wiki/"))
     assert "<code>&lt;b onclick=x&gt;</code>, <strong>bold</strong> and <em>that</em> a &lt; b" in text
     assert "default-src 'none'" in text
+
+
+def test_small_remarks_are_shown_as_what_they_are(wiki: Wiki, capsys: pytest.CaptureFixture[str]) -> None:
+    """Nobody has checked them, so they are letters only, and no page may be cited because one of them names it."""
+    ask = "20260102-030405-dddddd"
+    texts = [*HOSTILE, f"Name [[{PROOFING}]], at p < .05",
+             "See https://example.org or www.example.org or a@example.org"]
+    remarks = tuple(Remark("citations", "minor", text, SOURCE) for text in texts)
+    answered(wiki, ask, "Which?", f"Rye rises, says Lee (2020) [[{SOURCE}]].", remarks=remarks)
+    steps = Steps(wiki, capsys)
+    steps.write(audit.QUESTIONS, "Which?")
+    assert steps("evidence", ask)["pages"] == [SOURCE]
+    steps.write(audit.REPORT, REPORT.replace(f"[[{YEAST}|yeast]]", f"[[{PROOFING}]]"))
+    assert PROOFING in steps("validate")
+    assert steps.code != 0
+    steps.write(audit.REPORT, REPORT.replace(f"[[{YEAST}|yeast]]", f"[[{SOURCE}]]"))
+    steps.write(audit.ANSWER, ANSWER)
+    told = steps("render")
+    assert steps.code == 0
+    assert audit.REMARKED in told
+    assert "About: " not in told, "there is only one answer"
+    text = steps.read(audit.PAGE)
+    assert f"Name {PROOFING}, at p < .05" in seen(text)
+    assert f"It made {len(remarks)} small remarks" in seen(text)
+    assert f"Keep in mind {len(remarks)}" in seen(text)
+    assert {tag for tag, _ in read(text).tags} <= {
+        "html", "head", "meta", "title", "style", "body", "header", "main", "nav", "aside", "footer", "section", "div",
+        "p", "h1", "h2", "h3", "h4", "ul", "ol", "li", "a", "span", "strong", "code", "pre", "details", "summary", "i"}
+    whole = steps.read(audit.WHOLE_REPORT)
+    remarked = whole[whole.index(audit.REMARKED):].partition("\n## ")[0]
+    again = read(shown_as(remarked.partition("\n")[2]))
+    assert {tag for tag, _ in again.tags} == {"ul", "li"}, "no program makes anything else of them"
+    assert not re.search(r"https?://|www\.|\w@\w", remarked), "some programs make links of these"
+    assert whole.count(f"- [[{PROOFING}]]") == 0
+
+
+def test_of_several_answers_it_is_clear_which_one_a_remark_is_about(
+    wiki: Wiki, capsys: pytest.CaptureFixture[str],
+) -> None:
+    remark = Remark("coverage", "minor", "1. Say more")
+    for ask, question in (("20260102-030405-dddddd", "Which?"), ("20260102-030405-eeeeee", "Why <b>?")):
+        answered(wiki, ask, question, f"Rye rises, says Lee (2020) [[{SOURCE}]].", remarks=(remark,))
+    steps = Steps(wiki, capsys)
+    steps.write(audit.QUESTIONS, "Which?\nWhy <b>?")
+    steps("evidence", "20260102-030405-dddddd", "20260102-030405-eeeeee")
+    steps.write(audit.REPORT, REPORT.replace(f"[[{YEAST}|yeast]]", f"[[{SOURCE}]]"))
+    steps.write(audit.ANSWER, ANSWER)
+    told = steps("render")
+    assert "About: Which?\n\n- 1\\. Say more\n\nAbout: Why \\<b\\>?\n\n- 1\\. Say more" in told
+    assert "About: Which? 1. Say more About: Why <b>? 1. Say more" in seen(steps.read(audit.PAGE))
 
 
 TABLE = '<div class="wide" tabindex="0"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr>'

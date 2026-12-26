@@ -32,8 +32,9 @@ MOST = 5  # questions of one audit
 QUESTION, QUESTIONS, REPORT, ANSWER = "question.md", "questions.txt", "report.md", "answer.md"
 WHOLE_REPORT, WHOLE_ANSWER, PAGE = "whole-report.md", "whole-answer.md", "page.html"
 SHORT, FINDINGS, ADVICE, CAVEATS, SOURCES = "Executive answer", "Findings", "Recommendations", "Caveats", "Sources"
+REMARKED = "Small remarks of the sessions that checked the answers (nobody has checked these remarks)"
 AGAINST, MISSING = "Against the referenced code", "Not addressed by the code"
-NOT_ASKED = "in this audit it was never asked, or the wiki could not take it"
+NOT_ASKED = "in this audit it was never asked, the wiki could not take it, or its record cannot be read"
 _TITLE = "the title"
 _NONE = re.compile(r"\W*(?:none|n/a)\W*", re.IGNORECASE)
 _ITEM = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+(?=\S)")  # `2020.` is a year
@@ -443,8 +444,26 @@ def caveats(found: Evidence, report: Report) -> list[tuple[str, str]]:
     return groups
 
 
+def remarks(found: Evidence) -> list[tuple[str, list[str]]]:
+    """Return what the verifiers remarked about the answers that count, each with the question it belongs to."""
+    return [(answer.question, [remark.told for remark in answer.remarks]) for answer in found.answers if answer.remarks]
+
+
 def _caveats_text(found: Evidence, report: Report) -> str:
-    return "\n\n".join(f"### {pages.on_one_line(title)}\n\n{text}" for title, text in caveats(found, report)) or "None"
+    groups = caveats(found, report)
+    if said := remarks(found):
+        several = len(found.answers) > 1  # then it has to be clear which answer they are about
+        groups.append((REMARKED, "\n\n".join(
+            f"About: {_as_plain(one_line(question))}\n\n" * several
+            + "\n".join(f"- {_as_plain(remark)}" for remark in each) for question, each in said)))
+    return "\n\n".join(f"### {pages.on_one_line(title)}\n\n{text}" for title, text in groups) or "None"
+
+
+def _as_plain(text: str) -> str:
+    """Return text that no program takes for Markdown or HTML. What a verifier remarks was checked by nobody."""
+    text = re.sub(r"([\\`*_\[\]<>|~%!#@]|:(?=//))", r"\\\1", text)
+    text = re.sub(r"\b(www)\.", r"\1\\.", text, flags=re.IGNORECASE)  # some programs make links of bare addresses
+    return re.sub(r"^(\d*)([-+.)=])", r"\1\\\2", text)
 
 
 def whole_report(found: Evidence, report: Report) -> str:

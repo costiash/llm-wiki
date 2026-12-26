@@ -464,8 +464,10 @@ class File(Answer):
         return {wiki.vault.queued(str(operation.queued)): Change(_queued(operation, wiki).data, None)}
 
     def origin(self, wiki: Wiki, operation: Operation) -> dict[str, object]:
-        receipt = _queued(operation, wiki).answer.receipt
-        return {"answer": {"models": receipt.models, "attempts": receipt.attempts, "answered": receipt.answered}}
+        answer = _queued(operation, wiki).answer
+        receipt = answer.receipt
+        return {"answer": {"models": receipt.models, "attempts": receipt.attempts, "answered": receipt.answered,
+                           "remarks": [remark.told for remark in answer.remarks]}}
 
 
 def _queued(operation: Operation, wiki: Wiki) -> queue.Queued:

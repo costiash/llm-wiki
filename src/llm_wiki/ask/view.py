@@ -130,15 +130,20 @@ def _answer(answer: Verified) -> dict[str, Any]:
         "caveats": answer.draft.sections["Caveats"],
         "sources": [slug for slug in cited if not slug.startswith(DERIVED_PREFIX)],
         "derived_citations": [slug for slug in cited if slug.startswith(DERIVED_PREFIX)],
+        "remarks": [remark.told for remark in answer.remarks], "doubt": answer.receipt.doubt,
         "answered": answer.receipt.answered,
     }
 
 
 def attempts(ask: Ask) -> str:
-    """Return the drafts that did not pass, for a person."""
+    """Return the drafts that were sent back, for a person."""
     lines = [f"Question: {ask.question}"]
     for number, attempt in enumerate(ask.attempts, 1):
-        lines += ["", f"=== NOT VERIFIED, draft {number}, sent back by {attempt.found_by} ===", ""]
+        what = (f"draft {number}, sent back for small things only. It is the answer, because no better one came"
+                if attempt.found_by == record.WENT_OUT and ask.state == protocol.ANSWERED else
+                f"NOT VERIFIED, draft {number}, sent back by "
+                f"{record.VERIFIER if attempt.found_by == record.WENT_OUT else attempt.found_by}")
+        lines += ["", f"=== {what} ===", ""]
         lines += [f"{name}:\n{value}\n" for name, value in attempt.draft.items()]
         lines += ["What was found:", *(f"- {problem}" for problem in attempt.problems)]
     return "\n".join(lines) if ask.attempts else f"{lines[0]}\nNo draft was sent back."

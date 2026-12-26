@@ -13,11 +13,13 @@ from llm_wiki.audit import (
     AGAINST,
     FINDINGS,
     MISSING,
+    REMARKED,
     Answer,
     Audit,
     Evidence,
     Report,
     caveats,
+    remarks,
     split_items,
 )
 from llm_wiki.audit_style import STYLE
@@ -102,18 +104,25 @@ class _Page:
                                         ("missing", "Not in your code", MISSING, "")):
             if name in answer.parts:
                 sections.append(self._rows(id_, title, answer.parts[name], about))
-        groups = caveats(self.found, report)
-        if groups:
+        groups, remarked = caveats(self.found, report), remarks(self.found)
+        small = sum(len(each) for _, each in remarked)
+        if groups or remarked:
             body = "".join("<div>" + ("" if asked == 1 else f"<h3>{html.escape(title)}</h3>")
                            + f'<div class="flow">{self.blocks(text)}</div></div>' for title, text in groups)
-            count = sum(_points(text) for _, text in groups)
+            if remarked:  # their text was checked by nobody, so it stays letters
+                several = len(self.found.answers) > 1
+                body += f'<div><h3>{REMARKED}</h3><div class="flow">' + "".join(
+                    f"<p>About: {html.escape(question)}</p>" * several
+                    + "<ul>" + "".join(f"<li>{html.escape(text)}</li>" for text in each) + "</ul>"
+                    for question, each in remarked) + "</div></div>"
+            count = sum(_points(text) for _, text in groups) + small
             sections.append(_Section("caveats", "Keep in mind", str(count), body, "care"))
         sections.append(self._rows("findings", "What the wiki says", report.parts[FINDINGS],
                                    "Each finding with the pages it rests on."))
         if not _NOTHING.fullmatch(report.parts[ADVICE]):
             sections.append(self._rows("advice", "What follows from it", report.parts[ADVICE], ""))
         sections.append(_Section("custody", "How this answer was made", "", _custody(
-            asked, len(self.found.answers), code=bool(answer.parts))))
+            asked, len(self.found.answers), small, code=bool(answer.parts))))
         return sections
 
     def _rows(self, id_: str, title: str, text: str, about: str) -> _Section:
@@ -221,14 +230,15 @@ def _parted(item: str) -> tuple[str, list[str], list[str]]:
     return (said, links, places) if _SENTENCE.search(said) and not _NO_END.search(said) else (item, [], [])
 
 
-def _custody(asked: int, passed: int, *, code: bool) -> str:
+def _custody(asked: int, passed: int, small: int, *, code: bool) -> str:
     count = f"{asked} questions, each about one thing" if asked != 1 else "one question for the wiki"
     rest = "" if passed == asked else f" {asked - passed} got no answer that counts."
     steps = {
         "Split": f"Your question was turned into {count}.",
         "Answered": f"For {_of(passed, asked)} a Claude session read the wiki and wrote an answer.{rest}",
         "Checked": f"A second session compared {'each of these answers' if passed != 1 else 'this answer'} with "
-                   "the pages it names, and found nothing wrong.",
+                   "the pages it names, and found nothing in it that misleads."
+                   + (f" It made {small} small remark{'s' * (small != 1)}, listed above." if small else ""),
         "Put together": f"A Claude session made the report from {'these answers' if passed != 1 else 'this answer'}"
                         f"{', and read the code you named for the part about it' * code}. A program checked that "
                         "every finding links such a page, and put in all caveats itself.",

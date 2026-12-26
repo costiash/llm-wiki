@@ -75,7 +75,7 @@ Write `report.md` in the folder of the audit, in English, because a program read
     ## Caveats
     - <only what no answer says itself, such as a part of the question that nothing answers>
 
-- The tool adds the caveats of the answers, the questions without an answer and the list of sources itself, word for word. Do not write them down again.
+- The tool adds the caveats of the answers word for word, the small `remarks` of the sessions that checked them, the questions without an answer and the list of sources itself. Do not write them down again. A remark is no finding: nobody has checked it, so never cite it. But where one says that a sentence of an answer is not exact, do not build on that sentence.
 - Findings and Recommendations are plain lists: each item one paragraph, nothing between or around them. Every item links the page that says so, and says no more than the answer does: the same numbers, the same conditions, the same doubts. If two answers disagree, say so.
 - Write as you would tell a colleague: short, whole sentences and plain words. The links stand behind the full stop, so that the sentence is whole without them.
 - Name a study by a link. Its author and year in words, or an address, only as an answer writes them.

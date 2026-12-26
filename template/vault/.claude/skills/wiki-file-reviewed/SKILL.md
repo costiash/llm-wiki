@@ -19,7 +19,7 @@ It names them, the oldest first. If there is none, say so and stop. Otherwise sa
 
     .llm-wiki/bin/llm-wiki queue show <id>
 
-Show the person the question, what the answer says in a few sentences, and its caveats. Look in `wiki/index.md` whether a page treats the same question already, and say which. Then the person chooses. Nobody but them decides that.
+Show the person the question, what the answer says in a few sentences, its caveats, and the remarks of the session that checked it, if there are any. They are small, and are not filed with the answer. Look in `wiki/index.md` whether a page treats the same question already, and say which. Then the person chooses. Nobody but them decides that.
 
 **Skip:** go to the next one. It stays in the queue.
 
