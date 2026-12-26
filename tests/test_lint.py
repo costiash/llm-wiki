@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -1036,8 +1037,10 @@ def test_a_turned_link_makes_no_answer_old(clean: Wiki) -> None:
 
 def test_files_whose_names_are_odd(clean: Wiki) -> None:
     (clean.vault.wiki / "todo.md").write_text("- buy flour\n")
+    # Half a letter, which the disk of a Mac does not take.
+    name = b"br\xf6tchen notes.md" if sys.platform != "darwin" else "br\xf6tchen notes.md".encode()
     for folder in (clean.vault.raw, clean.vault.wiki):
-        Path(os.fsdecode(os.fsencode(folder) + b"/br\xf6tchen notes.md")).write_text("x")
+        Path(os.fsdecode(os.fsencode(folder) + b"/" + name)).write_text("x")
     elsewhere = clean.vault.root / "elsewhere.md"
     clean.vault.page(YEAST).rename(elsewhere)
     clean.vault.page(YEAST).symlink_to(elsewhere)

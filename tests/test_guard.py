@@ -7,6 +7,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -1362,6 +1363,8 @@ def test_what_find_comes_to_agrees_with_find(tmp_path: Path) -> None:
         "-name *.md -a ! -name c.md", "-size +100k",
     ):
         words = [*test.split(), "-print0"]
+        if "," in words and sys.platform == "darwin":  # the find of a Mac does not know it
+            continue
         printed = subprocess.run(["find", ".", *words], cwd=tmp_path, capture_output=True, text=True, check=True).stdout
         reaches = programs.found_by([*words[:-1], "-delete"])
         possible = {path for path in everything if reaches(path.rpartition("/")[2], path, path.count("/"))}
