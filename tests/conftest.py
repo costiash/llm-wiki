@@ -8,8 +8,10 @@ import shlex
 import signal
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -63,11 +65,19 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--part", metavar="N/M", help="run only every Mth test, beginning with the Nth")
 
 
-def pytest_configure() -> None:
-    # A shell starts a program in the background with Ctrl-C turned off, and everything below that inherits it. Then no
-    # test could see what Ctrl-C does.
-    if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
-        signal.signal(signal.SIGINT, signal.default_int_handler)
+@contextmanager
+def catchable(*numbers: int) -> Iterator[None]:
+    """Turn ignored stop signals back on for one test or child process, then restore the runner's own setting."""
+    before: dict[int, Any] = {}
+    for number in numbers:
+        if signal.getsignal(number) == signal.SIG_IGN:
+            default: Any = signal.default_int_handler if number == signal.SIGINT else signal.SIG_DFL
+            before[number] = signal.signal(number, default)
+    try:
+        yield
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

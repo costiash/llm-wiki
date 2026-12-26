@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from conftest import YEAST, page
+from conftest import YEAST, catchable, page
 
 from llm_wiki import child, liveness, ops, protocol, state, status, stopping
 from llm_wiki.liveness import GONE, SUSPICIOUS, Clock, Detector
@@ -333,7 +333,7 @@ def test_a_judge_that_answers_and_does_not_end(
 
 def test_a_signal_waits_until_the_outer_block_ends() -> None:
     steps = []
-    with stopping.stoppable(), pytest.raises(stopping.StoppedError):  # noqa: PT012 - the order is what counts
+    with catchable(signal.SIGTERM), stopping.stoppable(), pytest.raises(stopping.StoppedError):  # noqa: PT012 - the order is what counts
         with stopping.held():
             with stopping.held():
                 os.kill(os.getpid(), signal.SIGTERM)

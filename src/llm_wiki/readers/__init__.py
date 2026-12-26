@@ -63,7 +63,7 @@ class Tool:
 
 TOOLS = (
     Tool("lit", "npm install -g @llamaindex/liteparse@2", "PDF files (it needs Node 18 or newer)", 2),
-    Tool("trafilatura", "uv tool install trafilatura   (or: pipx install trafilatura)", "web pages", 2),
+    Tool("trafilatura", "uv tool install 'trafilatura>=2,<3'   (or: pipx install 'trafilatura>=2,<3')", "web pages", 2),
 )
 
 

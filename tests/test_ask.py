@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import DERIVED, SOURCE, YEAST, page, run
+from conftest import DERIVED, SOURCE, YEAST, catchable, page, run
 from test_crash import Snapshot, every_step
 
 from llm_wiki import (
@@ -674,7 +674,8 @@ def worker_of(asked: str) -> int:
 
 def test_a_worker_is_asked_to_end(wiki: Wiki, play: Behave) -> None:
     play([{"hang": True}])
-    _, begun = cli(wiki, "ask", "start", question=QUESTION)
+    with catchable(signal.SIGTERM):
+        _, begun = cli(wiki, "ask", "start", question=QUESTION)
     hangs = wiki.vault.root / f"fake-ask-hangs-{AUTHOR}"
     while not hangs.exists():
         time.sleep(0.02)
@@ -697,7 +698,7 @@ def test_a_signal_right_after_the_last_step(
         clear(*arguments)
 
     monkeypatch.setattr(tx, "_clear", cleans)
-    with stopping.stoppable(for_good=False), pytest.raises(stopping.StoppedError):
+    with catchable(signal.SIGTERM), stopping.stoppable(for_good=False), pytest.raises(stopping.StoppedError):
         ask(wiki)
     asked = record.load(wiki.vault, "20260102-030405-abcdef")
     assert (asked.state == protocol.ANSWERED) == bool(list(wiki.vault.queue.glob("*.json")))

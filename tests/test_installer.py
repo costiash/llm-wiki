@@ -6,12 +6,14 @@ import os
 import pty
 import select
 import shutil
+import signal
 import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from conftest import catchable
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SCRIPT = REPOSITORY / "install.sh"
@@ -248,13 +250,14 @@ def test_the_old_version_comes_back_after_a_stop(project: Path, clone: Path, tmp
     move = tmp_path / "bin" / "mv"
     move.parent.mkdir(exist_ok=True)
     share = tool_of(project).parent
-    for signal in ("TERM", "KILL"):
-        stop = f'case "$*" in *.new/old) kill -{signal} $PPID; sleep .2;; esac'
+    for name in ("TERM", "KILL"):
+        stop = f'case "$*" in *.new/old) kill -{name} $PPID; sleep .2;; esac'
         move.write_text(f'#!/bin/sh\n/bin/mv "$@"\n{stop}\n')
         move.chmod(0o755)
         path = f"{move.parent}:{os.environ['PATH']}"
-        assert install(project.parent, "--from", str(clone), "--yes", PATH=path).returncode != 0
-        assert [path.name for path in share.iterdir()] == ["llm-wiki" if signal == "TERM" else "llm-wiki.new"]
+        with catchable(signal.SIGTERM):
+            assert install(project.parent, "--from", str(clone), "--yes", PATH=path).returncode != 0
+        assert [path.name for path in share.iterdir()] == ["llm-wiki" if name == "TERM" else "llm-wiki.new"]
     move.unlink()
     assert install(project.parent, "--yes", LLM_WIKI_REPO="file:///nowhere").returncode == 1
     assert [path.name for path in share.iterdir()] == ["llm-wiki"], "the old one is back, although nothing new came"

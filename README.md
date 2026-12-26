@@ -4,7 +4,7 @@ A research wiki for your project that Claude writes and keeps in order. You give
 
 It is a command-line tool and a set of skills for [Claude Code](https://claude.com/claude-code). The wiki itself is a folder of Markdown files, which you can also open in [Obsidian](https://obsidian.md).
 
-> Not released yet. There is no licence so far, and it is tested on Linux only.
+> v0.1.0, under the [MIT license](LICENSE). Worked with on Linux; on macOS the automatic tests pass, but nobody has worked with it there yet.
 
 ## How it fits together
 
@@ -27,7 +27,7 @@ your project/
 - Linux or macOS. On macOS the automatic tests pass, but nobody has worked with it there yet. WSL is meant to work, and nobody has tested it. Windows itself does not work.
 - git 2.29 or newer, and Python 3.10 or newer
 - Claude Code 2.1.354 or newer, and signed in
-- for web pages: `uv tool install trafilatura`
+- for web pages: `uv tool install 'trafilatura>=2,<3'`
 - for PDF files: `npm install -g @llamaindex/liteparse@2` (it needs Node 18 or newer)
 
 The installer checks git, Python and the version of Claude Code. In a wiki, `llm-wiki doctor` also checks that you are signed in, and looks for the two programs.

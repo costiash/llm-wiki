@@ -9,11 +9,13 @@ from typing import Any
 
 import pytest
 
-from llm_wiki import cli, config, readers, yamlio
+from llm_wiki import __version__, cli, config, readers, yamlio
 from llm_wiki.install import files
 
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text()
+CHANGELOG = (ROOT / "CHANGELOG.md").read_text()
+PYPROJECT = (ROOT / "pyproject.toml").read_text()
 INSTALLER = (ROOT / "install.sh").read_text()
 
 
@@ -78,7 +80,31 @@ def test_ci_runs_what_the_gate_runs() -> None:
     orders = "\n".join(step.get("run", "") for step in job["steps"])
     for tool in readers.TOOLS:
         package = re.findall(r"install (?:-g )?(\S+)", tool.install)[0]
-        assert package in orders.replace("'trafilatura>=", "trafilatura "), "the tests of the readers want it"
+        assert package in orders, "the tests of the readers want it"
         assert package in README
     assert all(re.fullmatch(r"[\w-]+/[\w-]+@[0-9a-f]{40}", step["uses"]) for step in job["steps"] if "uses" in step)
     assert work["permissions"] == {"contents": "read"}
+
+
+def test_version_and_licence_match() -> None:
+    project = PYPROJECT.partition("[project]")[2].partition("\n[")[0]
+    assert f'version = "{__version__}"' in project
+    assert 'license = "MIT"' in project
+    assert "MIT License" in (ROOT / "LICENSE").read_text()
+    assert f"v{__version__}" in README
+
+
+def test_changelog_matches_the_tool() -> None:
+    assert f"## v{__version__}" in CHANGELOG
+    skills = {path.name for side in ("project", "vault")
+              for path in (ROOT / "template" / side / ".claude" / "skills").iterdir()}
+    listed = set(re.findall(r"`/(wiki-[a-z-]+)`", CHANGELOG))
+    assert listed == skills
+    named = re.findall(r"`llm-wiki ([a-z][^`]*)`", CHANGELOG)
+    assert len(named) >= 8
+    for line in named:
+        parser = cli._parser()  # noqa: SLF001
+        for word in line.split():
+            below = commands(parser)
+            assert word in below, line
+            parser = below[word]

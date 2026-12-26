@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import pytest
-from conftest import DERIVED, PROOFING, SOURCE, YEAST, page, run
+from conftest import DERIVED, PROOFING, SOURCE, YEAST, catchable, page, run
 from pdf_file import BODY, build
 
 from llm_wiki import child, cli, ingest, log, ops, pages, rules, signoff, sources, state, status, verify
@@ -868,8 +868,9 @@ def test_ending_a_verification_ends_both_verifiers(installed: Wiki, claude: Call
     draft(installed, operation, NEW)
     ops.check(installed, operation.id)
     claude("hang politely")
-    process = subprocess.Popen([installed.vault.launcher, "op", "verify", "--op", operation.id],
-                               cwd=installed.vault.root, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    with catchable(signal.SIGTERM):
+        process = subprocess.Popen([installed.vault.launcher, "op", "verify", "--op", operation.id],
+                                   cwd=installed.vault.root, stderr=subprocess.PIPE, text=True, start_new_session=True)
     files = [installed.vault.root / f"fake-claude-pids-{agent}" for agent in rules.Ingest.verifiers]
     deadline = time.monotonic() + 30
     while not all(path.exists() for path in files) and time.monotonic() < deadline:

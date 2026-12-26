@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import page, run
+from conftest import catchable, page, run
 
 from llm_wiki import ingest, liveness, log, ops, pages, protocol, session, signoff, sources, state, status
 from llm_wiki.batch import driver, record, view
@@ -510,8 +510,10 @@ def test_a_stop_while_the_batch_cleans_up(
 
 
 def start(wiki: Wiki, *more: str) -> subprocess.Popen[bytes]:
-    return subprocess.Popen([wiki.vault.launcher, "batch", "run", *more], cwd=wiki.vault.root, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+    with catchable(signal.SIGTERM):
+        return subprocess.Popen([wiki.vault.launcher, "batch", "run", *more], cwd=wiki.vault.root,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                start_new_session=True)
 
 
 @pytest.fixture
@@ -678,8 +680,9 @@ sys.exit(cli.main(["batch", "run"], is_program=True))
 @pytest.mark.parametrize("where", ["start", "abandon"])
 def test_a_signal_at_a_bad_moment(installed: Wiki, behave: Behave, where: str) -> None:
     behave(lee=["hang after op begin" if where == "start" else "gives up"])
-    done = subprocess.run([sys.executable, "-c", SIGNAL_AT, where], cwd=installed.vault.root, capture_output=True,
-                          env={**os.environ, "PYTHONPATH": str(Path(liveness.__file__).parents[1])}, check=False)
+    with catchable(signal.SIGTERM):
+        done = subprocess.run([sys.executable, "-c", SIGNAL_AT, where], cwd=installed.vault.root, capture_output=True,
+                              env={**os.environ, "PYTHONPATH": str(Path(liveness.__file__).parents[1])}, check=False)
     assert done.returncode == 143, done.stderr
     batch = record.load(installed.vault)
     assert batch

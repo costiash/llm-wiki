@@ -19,7 +19,7 @@ from unittest.mock import Mock
 import pytest
 from conftest import DERIVED, PROOFING, SOURCE, YEAST, page, run
 
-from llm_wiki import child, cli, custody, history, log, sources, state, tx
+from llm_wiki import __version__, child, cli, custody, history, log, sources, state, tx
 from llm_wiki.ask import record as asks
 from llm_wiki.batch import record as batches
 from llm_wiki.errors import RefusedError, WikiError
@@ -114,13 +114,19 @@ def problems(wiki: Wiki) -> list[str]:
     return [finding.text for finding in doctor.run(wiki.vault, ask_claude=False) if finding.level == doctor.PROBLEM]
 
 
+def _bumped(delta: int = 1) -> str:
+    major, minor, patch = (int(part) for part in __version__.split("."))
+    return f"{major}.{minor}.{patch + delta}"
+
+
 def newer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """Pretend that a newer llm-wiki is installed, with other templates."""
     templates = tmp_path / "newer"
     shutil.copytree(files.TEMPLATES, templates)
+    next_version = _bumped(1)
     monkeypatch.setattr(files, "TEMPLATES", templates)
-    monkeypatch.setattr(files, "__version__", "0.0.1")
-    monkeypatch.setattr(upgrade, "__version__", "0.0.1")
+    monkeypatch.setattr(files, "__version__", next_version)
+    monkeypatch.setattr(upgrade, "__version__", next_version)
     for path in ("project/.claude/rules/llm-wiki.md", "vault/CLAUDE.md", "vault/.claude/rules/neutrality.md",
                  "vault/CHARTER.md", "vault/guidance/ingest.md"):
         with (templates / path).open("a") as file:
@@ -298,7 +304,7 @@ def test_an_upgrade_keeps_what_a_person_changed(shop: Path, monkeypatch: pytest.
     (root / ".claude" / "rules" / "neutrality.md").unlink()
     newer(monkeypatch, tmp_path)
     said = "\n".join(upgrade.run(wiki))
-    assert "llm-wiki 0.0.0 -> 0.0.1" in said
+    assert f"llm-wiki {__version__} -> {_bumped(1)}" in said
     assert ".claude/rules/neutrality.md was missing, and is back" in said
     for path, content in ((root / "CLAUDE.md", "mine"), (shop / BESIDE, "mine too")):
         assert path.read_text() == content
@@ -323,7 +329,7 @@ def test_an_upgrade_keeps_what_a_person_changed(shop: Path, monkeypatch: pytest.
 def test_an_upgrade_changes_nothing_twice(shop: Path) -> None:
     wiki = setup(shop)
     before = snapshot(shop, without="")
-    assert upgrade.run(wiki) == [f"{wiki.vault.root}: llm-wiki 0.0.0 -> 0.0.0, 0 files written"]
+    assert upgrade.run(wiki) == [f"{wiki.vault.root}: llm-wiki {__version__} -> {__version__}, 0 files written"]
     assert snapshot(shop, without="") == before
 
 
@@ -344,7 +350,7 @@ def test_what_is_in_the_way_of_an_upgrade(shop: Path, monkeypatch: pytest.Monkey
     assert snapshot(shop, without="") == before
     monkeypatch.setattr(upgrade, "__version__", "0.0")
     record = json.loads(wiki.vault.installed.read_text())
-    wiki.vault.installed.write_text(json.dumps({**record, "version": "0.1.0"}))
+    wiki.vault.installed.write_text(json.dumps({**record, "version": _bumped(1)}))
     with pytest.raises(RefusedError, match="newer than this one"):
         upgrade.run(wiki)
 
@@ -1506,8 +1512,8 @@ def test_more_tools_stay_when_the_entries_are_written_anew(
     assert more["matcher"] == "WebFetch|mcp__x__y"
     assert problems(wiki) == []
     # The next version keeps them too, and says nothing about it.
-    monkeypatch.setattr(files, "__version__", "0.0.2")
-    monkeypatch.setattr(upgrade, "__version__", "0.0.2")
+    monkeypatch.setattr(files, "__version__", _bumped(2))
+    monkeypatch.setattr(upgrade, "__version__", _bumped(2))
     assert "entries" not in "\n".join(upgrade.run(wiki))
     assert '"WebFetch|mcp__x__y"' in path.read_text()
     uninstall.run(uninstall.plan(wiki.vault))

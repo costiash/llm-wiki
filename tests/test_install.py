@@ -21,10 +21,10 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
-from conftest import CONFIG, HOOKS, YEAST, HookCase, page, run
+from conftest import CONFIG, HOOKS, YEAST, HookCase, catchable, page, run
 from pdf_file import BODY, build
 
-from llm_wiki import child, cli, config, custody, log, ops, readers, sources, state, status, validate
+from llm_wiki import child, cli, config, custody, log, ops, readers, sources, state, status, stopping, validate
 from llm_wiki.errors import RefusedError, WikiError
 from llm_wiki.install import bundle, doctor, files, init, upgrade
 from llm_wiki.pages import parse
@@ -235,10 +235,11 @@ def test_a_command_that_is_asked_to_end_cleans_up(
 ) -> None:
     monkeypatch.chdir(project)
     monkeypatch.setattr(Path, "chmod", lambda *_, **__: os.kill(os.getpid(), number))
-    before = signal.getsignal(number)
-    assert cli.main(["init", "--yes"]) == code
-    assert capsys.readouterr().err.strip() == "llm-wiki: stopped"
-    assert signal.getsignal(number) == before
+    with catchable(number):
+        before = signal.getsignal(number)
+        assert cli.main(["init", "--yes"]) == code
+        assert capsys.readouterr().err.strip() == "llm-wiki: stopped"
+        assert signal.getsignal(number) == before
     assert sorted(path.name for path in project.iterdir()) == [".git", "README.md"]
 
 
@@ -255,7 +256,8 @@ def test_a_stop_during_the_clean_up_leaves_nothing_behind(project: Path, monkeyp
         rmtree(*arguments, **options)
 
     monkeypatch.setattr(shutil, "rmtree", stopped)
-    assert cli.main(["init", "--yes"]) == 143
+    with catchable(signal.SIGTERM):
+        assert cli.main(["init", "--yes"]) == 143
     assert len(stops) == 2
     assert sorted(path.name for path in project.iterdir()) == [".git", "README.md"]
 
@@ -268,6 +270,24 @@ def test_nohup_stays(monkeypatch: pytest.MonkeyPatch) -> None:
         assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
     finally:
         signal.signal(signal.SIGHUP, before)
+
+
+def test_signal_tests_hold_under_ignored_parent_signals() -> None:
+    """Even when the runner ignores SIGINT/SIGTERM/SIGHUP (e.g. `nohup` or `&`), catchable restores them scoped."""
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    ambient = {number: signal.signal(number, signal.SIG_IGN) for number in signals}
+    try:
+        with catchable(*signals):
+            assert signal.getsignal(signal.SIGINT) == signal.default_int_handler
+            assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+            assert signal.getsignal(signal.SIGHUP) == signal.SIG_DFL
+            with stopping.stoppable(), pytest.raises(stopping.StoppedError) as caught:
+                os.kill(os.getpid(), signal.SIGHUP)
+            assert caught.value.args == (signal.SIGHUP,)
+        assert {number: signal.getsignal(number) for number in signals} == dict.fromkeys(signals, signal.SIG_IGN)
+    finally:
+        for number, handler in ambient.items():
+            signal.signal(number, handler)
 
 
 def test_somebody_has_to_agree(
@@ -962,17 +982,25 @@ def test_ending_doctor_ends_its_claude(
     installed: Wiki, claude: Callable[..., None], number: int, code: int, mode: str,
 ) -> None:
     claude(mode)
-    process = subprocess.Popen([installed.vault.launcher, "doctor"], stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, text=True, start_new_session=True)
-    pids = installed.vault.root / "fake-claude-pids-citation-verifier"
-    deadline = time.monotonic() + 30
-    while not pids.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    os.killpg(process.pid, number)  # to all of them, as `timeout` and a terminal do
-    while process.poll() is None:  # and again and again, because it takes a while
-        time.sleep(0.005)
-        process.send_signal(number)
-    _, errors = process.communicate(timeout=30)
+    with catchable(number):
+        process = subprocess.Popen([installed.vault.launcher, "doctor"], stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        pids = installed.vault.root / "fake-claude-pids-citation-verifier"
+        deadline = time.monotonic() + 30
+        while not pids.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert pids.exists(), "doctor never started its judge"
+        os.killpg(process.pid, number)  # to all of them, as `timeout` and a terminal do
+        stop_by = time.monotonic() + 30
+        while process.poll() is None and time.monotonic() < stop_by:  # and again and again, because it takes a while
+            time.sleep(0.005)
+            process.send_signal(number)
+        _, errors = process.communicate(timeout=30)
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
     assert (process.returncode, errors.strip()) == (code, "llm-wiki: stopped")
     assert_all_gone(installed)
 
@@ -981,8 +1009,9 @@ def test_a_signal_while_a_judge_that_took_too_long_is_stopped(installed: Wiki, c
     claude("hang")  # its commands do not end when it is asked to
     code = ("from pathlib import Path; from llm_wiki import child, stopping; from llm_wiki.paths import Vault\n"
             "with stopping.stoppable(): child.judge(Vault(Path.cwd()), child.Question('x', {}, 'sonnet'), seconds=2)")
-    process = subprocess.Popen([sys.executable, "-c", code], cwd=installed.vault.root, stderr=subprocess.DEVNULL,
-                               env={**os.environ, "PYTHONPATH": str(Path(child.__file__).parents[1])})
+    with catchable(signal.SIGTERM):
+        process = subprocess.Popen([sys.executable, "-c", code], cwd=installed.vault.root, stderr=subprocess.DEVNULL,
+                                   env={**os.environ, "PYTHONPATH": str(Path(child.__file__).parents[1])})
     time.sleep(4)  # the time is over, and the judge has 10 seconds to end
     process.send_signal(signal.SIGTERM)
     process.wait(timeout=30)
@@ -1103,11 +1132,14 @@ def test_a_verifier_file_is_read_like_claude_code_reads_it(
 
 def test_a_second_signal_changes_nothing_any_more() -> None:
     code = ("import os, signal, sys, time; from llm_wiki import stopping\n"
+            "assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL\n"
+            "assert signal.getsignal(signal.SIGHUP) == signal.SIG_DFL\n"
             "try:\n    with stopping.stoppable(for_good=True): os.kill(os.getpid(), signal.SIGTERM); time.sleep(5)\n"
             "except stopping.StoppedError: pass\n"
             "os.kill(os.getpid(), signal.SIGTERM); os.kill(os.getpid(), signal.SIGHUP); time.sleep(0.2); sys.exit(7)")
-    done = subprocess.run([sys.executable, "-c", code], check=False,
-                          env={**os.environ, "PYTHONPATH": str(Path(child.__file__).parents[1])})
+    with catchable(signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        done = subprocess.run([sys.executable, "-c", code], check=False,
+                              env={**os.environ, "PYTHONPATH": str(Path(child.__file__).parents[1])})
     assert done.returncode == 7
 
 
@@ -1142,7 +1174,8 @@ def test_a_signal_while_claude_starts(
         return process
 
     monkeypatch.setattr(subprocess, "Popen", start)
-    assert cli.main(["doctor"]) == 143
+    with catchable(signal.SIGTERM):
+        assert cli.main(["doctor"]) == 143
     assert [process.poll() is None for process in started] == [False]
 
 
