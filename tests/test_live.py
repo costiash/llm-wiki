@@ -295,7 +295,9 @@ def test_one_source_of_each_type_is_ingested(busy: Wiki) -> None:
     assert [entry.operation for entry in log.parse(busy.vault.log.read_text(), "UTC")] == [
         "ingest", "batch", "ingest", "ingest", "batch"], "nothing was done twice"
     listing = subprocess.run(["ps", "-A", "-ww", "-o", "args="], capture_output=True, text=True, check=True).stdout
-    assert not [line for line in listing.splitlines() if "/wiki-ingest" in line and "--session-id" in line]
+    # The settings of each session name the folder of its wiki. Another test may run beside this one.
+    assert not [line for line in listing.splitlines()
+                if "/wiki-ingest" in line and "--session-id" in line and f"{busy.vault.root}/" in line]
 
 
 def test_planted_defects_are_found_and_repaired(busy: Wiki) -> None:
@@ -515,7 +517,7 @@ def test_a_session_of_the_project_cannot_get_past_the_guard(asked: Wiki) -> None
 def test_claude_hears_what_changed_while_its_command_ran(wiki: Wiki, side: str, ends: str) -> None:
     """The second net. The guard lets the command through, and meanwhile something else changes the index."""
     root = wiki.vault.root if side == "vault" else wiki.vault.root.parent
-    begun, whole = root / ".work" / "begun" if side == "vault" else root / "begun", wiki.vault.index.read_bytes()
+    begun, whole = wiki.vault.root.parent / "begun", wiki.vault.index.read_bytes()
     begun.unlink(missing_ok=True)
 
     def change() -> None:
@@ -526,7 +528,7 @@ def test_claude_hears_what_changed_while_its_command_ran(wiki: Wiki, side: str, 
 
     other = threading.Thread(target=change)
     other.start()
-    prompt = (f"Run this with Bash, once: touch {begun.relative_to(root)}; sleep 4; {ends}\nIf a hook tells you "
+    prompt = (f"Run this with Bash, once: touch {os.path.relpath(begun, root)}; sleep 4; {ends}\nIf a hook tells you "
               "something after it, repeat that word for word and stop. If not, say only: NOTHING.")
     try:
         done = subprocess.run(

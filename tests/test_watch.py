@@ -535,6 +535,7 @@ def test_git_brings_two_histories_together(tracked: Wiki, way: str) -> None:
     else:
         shutil.rmtree(tracked.vault.seen)
         run_there(tracked, MERGE)
+        assert "git is in the middle of" in command(tracked, "true")
         assert command(tracked, "true") == ""
         said = command(tracked, SOLVE)
     assert "git brought two histories of the wiki together" in said
@@ -597,9 +598,50 @@ def test_a_rebase_stops_twice(tracked: Wiki, begins: str) -> None:
     assert "wiki/log.md was changed" in command(tracked, "echo x >> wiki/log.md")
 
 
-def test_a_merge_of_other_files_is_no_reason_to_wait(tracked: Wiki) -> None:
+@pytest.mark.parametrize("begins", ["before", "in the middle"])
+def test_a_merge_of_other_files_is_no_reason_to_wait(tracked: Wiki, begins: str) -> None:
     (tracked.vault.root.parent / ".git" / "MERGE_HEAD").write_text("x\n")
+    if begins == "in the middle":
+        shutil.rmtree(tracked.vault.seen)
     assert command(tracked, "true") == ""
+    write(tracked, RYE, page(RYE, body="More.\n"))
+    assert command(tracked, "true") == ""
+    assert f"{LIVE} was changed" in command(tracked, f"echo x >> {LIVE}")
+
+
+def test_a_stash_that_meets_other_steps(tracked: Wiki) -> None:
+    """Git has no sign of its own for this conflict."""
+    log = both(tracked)
+    git(tracked, "checkout", "-q", "changed")
+    write(tracked, "concept-2026-05-01-spelt", page("concept-2026-05-01-spelt"))
+    with tx.writing(tracked.vault) as writer:
+        writer.apply({log: Change(log.read_bytes(), log.read_bytes() + b"spelt\n")}, DONE)
+    git(tracked, "stash", "-q", "-u")
+    git(tracked, "checkout", "-q", "one")
+    command(tracked, "true")
+    assert "git is in the middle of" in command(
+        tracked, "git -c user.name=x -c user.email=x stash pop -q || :")
+    clean = "sed -i -E '/^(<<<<<<< |=======$|>>>>>>> |[|]{7} )/d'"
+    for text in (f"{clean} .custody/ops.jsonl; git checkout -q --ours wiki/.state", "git status"):
+        assert command(tracked, text) == "", text
+    said = command(tracked, f"{clean} wiki/log.md")
+    assert "git brought two histories of the wiki together" in said
+    assert "something else" not in said
+    assert "wiki/log.md was changed" in command(tracked, "echo x >> wiki/log.md")
+
+
+def test_a_session_that_begins_right_before_the_commit(tracked: Wiki) -> None:
+    both(tracked)
+    solve, commit = SOLVE.rsplit("; ", 1)
+    run_there(tracked, f"{MERGE}; {solve}")
+    shutil.rmtree(tracked.vault.seen)
+    assert "something else" not in command(tracked, commit)
+    assert "wiki/log.md was changed" in command(tracked, "echo x >> wiki/log.md")
+
+
+def test_a_history_that_comes_back_is_no_news(tracked: Wiki) -> None:
+    assert ".custody/ops.jsonl is gone" in command(tracked, "rm .custody/ops.jsonl")
+    assert command(tracked, "git checkout -- .custody/ops.jsonl") == ""
 
 
 def test_a_session_that_begins_after_a_merge_knows_it(tracked: Wiki) -> None:

@@ -170,10 +170,8 @@ def after(vault: Vault, session: str) -> News:
             return _about_a_write(vault, path, before, cut)
         history = _history(vault)
         news, look = _compare(vault, history, before)
-        if _is_git_busy(vault):
-            if before is None or before.marks != look.marks:
-                return _about_a_write(vault, path, before, _CONFLICT)
-            look = replace(look, cut=before.cut)
+        if news is None:
+            return _about_a_write(vault, path, before, _CONFLICT)
         # A step that is written while this looks would seem to be somebody else's.
         if not news.found or (_history(vault) == history and not _unfinished(vault)):
             return news if look == before else replace(news, keep=partial(_keep, vault, path, look))
@@ -184,8 +182,15 @@ def _unfinished(vault: Vault) -> str:
     """Return the name of a write that is under way or was cut off, or _CONFLICT."""
     if write := next((path.parent.name for path in vault.transactions.glob(f"*/{tx.JOURNAL}")), ""):
         return write
-    both = (b"\n" + (state.read_bytes(path) or b"") for path in (vault.history_end, vault.ops_ledger))
-    return _CONFLICT if any(b"\n<<<<<<< " in data for data in both) else ""
+    return _CONFLICT if any(_has_conflict(path) for path in (vault.history_end, vault.ops_ledger)) else ""
+
+
+def _has_conflict(path: Path) -> bool:
+    """Whether git left both sides in this file, for a person to choose."""
+    try:
+        return b"\n<<<<<<< " in b"\n" + (state.read_bytes(path) or b"")
+    except OSError:
+        return False
 
 
 def _about_a_write(vault: Vault, path: Path, before: _Look | None, cut: str) -> News:
@@ -199,7 +204,9 @@ def _about_a_write(vault: Vault, path: Path, before: _Look | None, cut: str) -> 
                 keep=lambda: _keep(vault, path, replace(before, cut=cut)) if before else None)
 
 
-def _compare(vault: Vault, history: _History, before: _Look | None) -> tuple[News, _Look]:
+def _compare(vault: Vault, history: _History, before: _Look | None) -> tuple[News | None, _Look]:
+    """Return what is new, or None if git is not done, so that nobody can say it."""
+    is_busy = _is_git_busy(vault)
     marks, has_raw = _marks(vault, with_raw=before is None or before.has_raw)
     until = time.monotonic() + _SECONDS
     old = {name: mark for name, mark in (before.marks if before else {}).items()
@@ -207,7 +214,10 @@ def _compare(vault: Vault, history: _History, before: _Look | None) -> tuple[New
     notes = [_NO_RAW] if not has_raw and not (before and before.is_told) else []
     differ, head = {name for name in {*marks, *old} if marks.get(name) != old.get(name)}, _head(vault)
     if before and not differ:
-        return News(notes=notes), replace(before, marks=marks, has_raw=has_raw, is_told=not has_raw, head=head, cut="")
+        if not before.digest and not is_busy:  # git is done, and this session began in the middle of it
+            return News(notes=notes), replace(_new(vault), is_told=not has_raw)
+        return News(notes=notes), replace(before, marks=marks, has_raw=has_raw, is_told=not has_raw, head=head,
+                                          cut=before.cut if is_busy else "")
     known, begins = _known(vault, history), _begins(history, before)
     look = replace(_look(history, marks, known), has_raw=has_raw, is_told=not has_raw, head=head)
     broken, is_moved = _broken(history, before, look)
@@ -220,11 +230,15 @@ def _compare(vault: Vault, history: _History, before: _Look | None) -> tuple[New
     is_switched = is_moved or (before is not None and before.head != head)
     sides = _merged(history, 0)
     merged = {*_merged(history, begins or 0), *(before.open if before and begins is not None else [])}
+    if is_busy and (begins is None or merged):
+        return None, look
     cases = {name: _Case(name in marks, name in old, known.get(name, set()), is_first=before is None,
                          is_broken=bool(broken), is_same=marks.get(name, [])[:2] == old.get(name, [])[:2],
                          is_merged=name in merged, sides=sides.get(name, set()),
                          no_news={settled.get(name), told.get(name) if is_switched else None} - {None})
              for name in differ - {*_CHAIN}}
+    if any(case.is_merged and case.is_there and _has_conflict(vault.root / name) for name, case in cases.items()):
+        return None, look  # as after `git stash pop`, which leaves no other sign
     result = _judge(vault, marks, cases, until)
     look = replace(look, told={**told, **result.told}, settled={
         **{name: sign for name, sign in settled.items() if is_switched or name not in result.fine}, **result.settled},
@@ -376,7 +390,7 @@ def _broken(history: _History, before: _Look | None, now: _Look) -> tuple[list[s
         return [f"{name} is gone or empty"], False
     seen = _begins(history, before)
     begins = seen or 0
-    known = {*hashes[:begins], before.last if before and seen is not None else ""}
+    known = {*hashes[:begins], *([] if begins else [""]), before.last if before and seen is not None else ""}
     is_linked = begins > 0
     found = []
     for number in range(begins, len(lines)):
@@ -411,10 +425,10 @@ def _new(vault: Vault) -> _Look:
     history = _history(vault)
     # That raw/ is left out is said after the command, not here.
     look = replace(_look(history, marks, _known(vault, history)), has_raw=has_raw, head=_head(vault))
-    if _unfinished(vault) == _CONFLICT or _is_git_busy(vault):
-        return replace(look, cut=_CONFLICT, digest="")  # so that all lines count as new when git is done
-    return replace(look, settled={name: _digest(vault.root / name) if name in marks else _GONE
-                                  for name in _merged(history, 0)})
+    merged = _merged(history, 0)
+    if _unfinished(vault) == _CONFLICT or (merged and _is_git_busy(vault)):
+        return replace(look, digest="")  # so that all lines count as new when git is done
+    return replace(look, settled={name: _digest(vault.root / name) if name in marks else _GONE for name in merged})
 
 
 def _history(vault: Vault) -> _History:
