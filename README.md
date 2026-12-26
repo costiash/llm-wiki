@@ -24,7 +24,7 @@ your project/
 
 ## What you need
 
-- Linux. macOS and WSL are meant to work, and nobody has tested them. Windows itself does not work.
+- Linux or macOS. On macOS the automatic tests pass, but nobody has worked with it there yet. WSL is meant to work, and nobody has tested it. Windows itself does not work.
 - git 2.29 or newer, and Python 3.10 or newer
 - Claude Code 2.1.354 or newer, and signed in
 - for web pages: `uv tool install trafilatura`
