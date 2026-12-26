@@ -75,7 +75,11 @@ def test_ci_runs_what_the_gate_runs() -> None:
     default = re.search(r"GATE_PYTHONS:-([\d. ]+)", gate)
     assert default
     assert job["strategy"]["matrix"]["python"] == default[1].split()
-    assert job["steps"][-1]["run"] == "scripts/gate.sh"
+    shards = job["strategy"]["matrix"]["shard"]
+    assert shards == list(range(1, len(shards) + 1))
+    gate_step = job["steps"][-1]
+    assert gate_step["run"] == "scripts/gate.sh"
+    assert gate_step["env"]["GATE_SHARD"] == f"${{{{ matrix.shard }}}}/{len(shards)}"
     assert next(step for step in job["steps"] if "checkout" in step.get("uses", ""))["with"]["fetch-depth"] == 0
     orders = "\n".join(step.get("run", "") for step in job["steps"])
     for tool in readers.TOOLS:

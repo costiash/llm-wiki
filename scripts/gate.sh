@@ -9,11 +9,23 @@ while IFS= read -r name; do unset "$name"; done < <(git rev-parse --local-env-va
 # CI has smaller computers, one for each Python version, and may not know the private words.
 read -r -a PYTHONS <<<"${GATE_PYTHONS:-3.10 3.13}"
 PARTS=${GATE_PARTS:-6}
+SHARD_SPEC=${GATE_SHARD:-1/1}
 read -r -a leak_options <<<"${LEAK_OPTIONS:-}"
 if [[ ${#PYTHONS[@]} -eq 0 || ! $PARTS =~ ^[1-9][0-9]*$ ]]; then
   echo "gate: GATE_PYTHONS and GATE_PARTS would leave out the tests" >&2
   exit 2
 fi
+if [[ ! $SHARD_SPEC =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]]; then
+  echo "gate: GATE_SHARD must be N/M (got '$SHARD_SPEC')" >&2
+  exit 2
+fi
+SHARD=${BASH_REMATCH[1]}
+SHARDS=${BASH_REMATCH[2]}
+if ((SHARD > SHARDS)); then
+  echo "gate: GATE_SHARD ($SHARD_SPEC) cannot exceed total shards" >&2
+  exit 2
+fi
+TOTAL_PARTS=$((PARTS * SHARDS))
 failed=()
 names=()
 pids=()
@@ -64,17 +76,24 @@ for version in "${PYTHONS[@]}"; do
   with_python "$version" python --version || exit 1
 done
 
-start "ruff" with_python "${PYTHONS[0]}" ruff check .
+if ((SHARD == 1)); then
+  start "ruff" with_python "${PYTHONS[0]}" ruff check .
+fi
 for version in "${PYTHONS[@]}"; do
-  start "mypy $version" with_python "$version" mypy --python-version "$version" --cache-dir ".mypy_cache/$version" .
-  # Several processes share the tests; together they run each of them once.
-  for ((part = 1; part <= PARTS; part++)); do
-    start "pytest $version, part $part of $PARTS" \
-      with_python "$version" pytest -q -p no:cacheprovider --part "$part/$PARTS"
+  if ((SHARD == 1)); then
+    start "mypy $version" with_python "$version" mypy --python-version "$version" --cache-dir ".mypy_cache/$version" .
+  fi
+  # Several processes share the tests; striding across shards keeps slow neighbours on separate runners too.
+  for ((index = 0; index < PARTS; index++)); do
+    part=$((SHARD + index * SHARDS))
+    start "pytest $version, part $part of $TOTAL_PARTS" \
+      with_python "$version" pytest -q -p no:cacheprovider --part "$part/$TOTAL_PARTS"
   done
 done
-start "shellcheck" check_shell_scripts
-start "leak check" with_python "${PYTHONS[0]}" python scripts/leak_check.py ${leak_options[@]+"${leak_options[@]}"}
+if ((SHARD == 1)); then
+  start "shellcheck" check_shell_scripts
+  start "leak check" with_python "${PYTHONS[0]}" python scripts/leak_check.py ${leak_options[@]+"${leak_options[@]}"}
+fi
 finish
 
 if ((${#failed[@]})); then
