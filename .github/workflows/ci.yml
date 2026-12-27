@@ -60,6 +60,17 @@ jobs:
           npm install --global @llamaindex/liteparse@2
           uv tool install 'trafilatura>=2,<3'
           uv tool dir --bin >>"$GITHUB_PATH"
+      - name: Pre-fetch Tesseract English data so parallel OCR tests do not race GitHub raw downloads
+        run: |
+          mkdir -p "$HOME/.tesseract-rs/tessdata"
+          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/main/eng.traineddata \
+            -o "$HOME/.tesseract-rs/tessdata/eng.traineddata"
+          if [ "$(uname -s)" = Darwin ]; then
+            mkdir -p "$HOME/Library/Application Support/tesseract-rs/tessdata"
+            cp "$HOME/.tesseract-rs/tessdata/eng.traineddata" \
+              "$HOME/Library/Application Support/tesseract-rs/tessdata/eng.traineddata"
+          fi
       - name: Gate
         env:
           GATE_PYTHONS: ${{ matrix.python }}
