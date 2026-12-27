@@ -1,55 +1,67 @@
+![llm-wiki social preview](assets/social-preview.png)
+
 # llm-wiki
 
-A research wiki for your project that Claude writes and keeps in order. You give it sources: papers, web pages, notes. Claude turns them into pages that say what the sources say, with a link behind every claim. Later you ask questions from your project, and get answers that rest on those pages and were checked by a second session.
+A source-grounded research wiki for your project that Claude writes, an independent session checks, and deterministic code commits atomically as plain Markdown.
 
-It is a command-line tool and a set of skills for [Claude Code](https://claude.com/claude-code). The wiki itself is a folder of Markdown files, which you can also open in [Obsidian](https://obsidian.md).
+![version v0.1.0](https://img.shields.io/badge/version-v0.1.0-0969da)
+![MIT License](https://img.shields.io/badge/license-MIT-3fb950)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776ab)
+[![CI](https://github.com/costiash/llm-wiki/actions/workflows/ci.yml/badge.svg)](https://github.com/costiash/llm-wiki/actions/workflows/ci.yml)
+
+It is a command-line tool and a set of skills for [Claude Code](https://claude.com/claude-code). The wiki is a folder of Markdown files that works directly in [Obsidian](https://obsidian.md).
 
 > v0.1.0, under the [MIT license](LICENSE). Worked with on Linux; on macOS the automatic tests pass, but nobody has worked with it there yet.
 
-## How it fits together
+## Why llm-wiki exists
 
+Long-lived research breaks in chat threads and unverified RAG pipelines. Answers evaporate, claims drift away from the sources they came from, and nobody notices when an old summary contradicts a newer paper.
+
+`llm-wiki` turns papers, web pages, and notes into compounding Markdown pages where every claim links to a source. Separate Claude sessions check drafts against the originals before anything goes live, and every write is atomic and recorded in a hash-chained log. There are zero runtime dependencies outside the Python standard library (with PyYAML vendored inside the tool).
+
+```mermaid
+flowchart LR
+    raw["raw/ (immutable sources)"] --> stage["Staging drafts (written by Claude)"]
+    stage --> checks["Deterministic checks (form, links, schema)"]
+    checks --> verify["Independent verifier (separate Claude session)"]
+    verify --> commit["Atomic commit (tx.json)"]
+    commit --> wiki["wiki/ (live Markdown pages)"]
+    commit --> custody[".custody/ops.jsonl (hash chain)"]
+    wiki --> ask["Verified project answers (/wiki-consult, /wiki-audit)"]
 ```
-your project/
-├── .claude/         three skills to ask the wiki, a rule that says it is there, and a guard. What you have stays
-└── llm-wiki/        the wiki, with sessions, skills and a guard of its own
-    ├── raw/         the sources. They never change after they were added
-    ├── wiki/        the pages, their index, and a log of what was put in and why
-    ├── CHARTER.md   what the wiki is for, in your words
-    └── llm-wiki.yaml   your settings
-```
 
-- **Claude writes drafts, the tool puts them live.** It first checks their form, and that each link leads to a page. Then separate Claude sessions compare the drafts with the source. Only then do the pages change, all of them or none.
-- **Two kinds of sessions.** One that you start in the project can read the pages, ask questions and add sources, but never change a page. One that you start in `llm-wiki/` can work on it.
-- **Answers do not mix with sources.** An answer that you file lies in `wiki/derived/`. No page about a source ever links to one.
+For the full rationale and a comparison with chat threads, vector RAG, and manual notes, see [docs/why-llm-wiki.md](docs/why-llm-wiki.md).
 
-## What you need
+## Quickstart and install
+
+### What you need
 
 - Linux or macOS. On macOS the automatic tests pass, but nobody has worked with it there yet. WSL is meant to work, and nobody has tested it. Windows itself does not work.
 - git 2.29 or newer, and Python 3.10 or newer
 - Claude Code 2.1.354 or newer, and signed in
-- for web pages: `uv tool install 'trafilatura>=2,<3'`
-- for PDF files: `npm install -g @llamaindex/liteparse@2` (LiteParse 2.26 or newer; needs Node 18 or newer), or without Node: `uv tool install 'liteparse>=2.26,<3'`
+- For web pages: `uv tool install 'trafilatura>=2,<3'`
+- For PDF files: `npm install -g @llamaindex/liteparse@2` (LiteParse 2.26 or newer; needs Node 18 or newer), or without Node: `uv tool install 'liteparse>=2.26,<3'`
 
-The installer checks git, Python and the version of Claude Code. In a wiki, `llm-wiki doctor` also checks that you are signed in, and looks for the two programs.
+The installer checks git, Python, and the version of Claude Code. In a wiki, `llm-wiki doctor` also checks that you are signed in and verifies the two reader programs.
 
-## Install
+### Install
 
-In the folder of your project:
+From your project folder:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/OWNER/llm-wiki/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/costiash/llm-wiki/main/install.sh | bash
 ```
 
-This needs a public repository with a release. Until there is one, or if yours is private, take a clone (`gh` has to be signed in):
+This needs a public repository with a release. Until there is one, or if yours is private, install from a clone (`gh` must be signed in):
 
 ```bash
-gh repo clone OWNER/llm-wiki ~/llm-wiki-clone
+gh repo clone costiash/llm-wiki ~/llm-wiki-clone
 bash ~/llm-wiki-clone/install.sh --from ~/llm-wiki-clone
 ```
 
-The installer puts the tool into `~/.local/share/llm-wiki` and a link to its command into `~/.local/bin`. Then it shows every file it would write in your project, and asks. It uses no sudo and changes no startup file of your shell.
+The installer puts the tool into `~/.local/share/llm-wiki` and links its command into `~/.local/bin`. It shows every file it would write in your project and asks before writing. It uses no `sudo` and edits no shell startup file.
 
-It also offers to let Claude propose what the wiki is for. For that it sends Claude a profile of your project: its name, languages and number of files, names and headings of documents, name and description from package files, names of files that could be sources, and the beginning of the README, of `CLAUDE.md` and of `AGENTS.md`. It also lists the skills and rules you have for Claude, and any Obsidian vault. What looks like a secret is left out. It asks first: `s` shows you all of it, and you can say no.
+It also offers to let Claude propose what the wiki is for. For that it sends Claude a profile of your project: its name, languages and file counts, document names and headings, names and descriptions from package files, candidate source filenames, and the openings of `README.md`, `CLAUDE.md`, and `AGENTS.md`. It also lists your Claude skills, rules, and any Obsidian vault. Anything that looks like a secret is stripped out. It asks first: `s` shows the full profile, and you can decline.
 
 | Option | What it does |
 |---|---|
@@ -59,94 +71,154 @@ It also offers to let Claude propose what the wiki is for. For that it sends Cla
 | `--no-align` | do not offer the proposal |
 | `--yes` | do not ask; nothing is sent to Claude |
 
-With `curl` they go behind `bash -s --`. For another project later, run `llm-wiki init` there; it takes the same options.
+With `curl`, pass options after `bash -s --`. For another project later, run `llm-wiki init` there; it accepts the same options.
 
-## The first hour
+### First five minutes
 
-1. Read `llm-wiki/CHARTER.md` and put it right. It says what the wiki is for.
-2. Add a few sources, from the project's folder:
+1. Read `llm-wiki/CHARTER.md` and edit it so it states what the wiki is for in your own words.
+2. Add a few sources from your project folder:
 
    ```bash
    llm-wiki add papers/lee2020.pdf https://example.org/article notes.md
    ```
 
-3. Start Claude in the wiki, and let it make the pages:
+3. Start Claude inside the wiki folder and turn sources into pages:
 
    ```bash
    cd llm-wiki && claude
    ```
 
-   `/wiki-ingest raw/lee2020.pdf` does one source, and you can watch. The name is the one that `add` printed. `/wiki-batch-ingest` does all that wait, each in a session of its own.
-4. Start Claude in your project and ask: `/wiki-consult Does cold proofing make rye bread less sour?`
+   Run `/wiki-ingest raw/lee2020.pdf` (using the path that `add` printed) to watch one source end to end. Run `/wiki-batch-ingest` to ingest every waiting source, each in its own session.
+4. Start Claude in your project folder and ask a grounded question:
 
-## What you can ask for
+   ```text
+   /wiki-consult Does cold proofing make rye bread less sour?
+   ```
+
+## How a vault is laid out
+
+```text
+your project/
+├── .claude/             three skills to ask the wiki, a rule noting it is there, and a guard
+└── llm-wiki/            the wiki itself, with its own sessions, skills, and guard
+    ├── raw/             added sources (immutable after ingest)
+    ├── wiki/            live Markdown pages, index.md, log.md
+    │   └── derived/     filed answers, kept separate from source pages
+    ├── .custody/        ops.jsonl, the hash-chained record of every change
+    ├── .work/           staging drafts, active asks, audits, and batch state
+    ├── CHARTER.md       what the wiki is for, in your words
+    └── llm-wiki.yaml    your settings (name, timezone, types, models, limits)
+```
+
+Three invariants keep the wiki trustworthy:
+
+- **Draft, check, verify, commit.** Claude writes drafts in `.work/ops/<id>/staging/`. The tool checks form and links, runs independent Claude verifier sessions against the sources, and only then swaps the files atomically: all of them or none.
+- **Two kinds of sessions.** A session started in your project can read pages, ask questions, and add sources, but never modify a page or read `raw/`, `.work/`, or `.custody/`. A session started in `llm-wiki/` can work on the wiki through the tool.
+- **One-way flow.** Information moves `raw/` -> `wiki/` -> `wiki/derived/`. Filed answers live in `wiki/derived/`, and no page about a source ever links to a derived answer.
+
+## Skills and commands
 
 In a session of your **project**:
 
 | Skill | What it does |
 |---|---|
 | `/wiki-consult <question>` | one answer from the pages, checked by a second session |
-| `/wiki-audit <question>` | a larger question: several checked answers, one report, what it means for the code you name, and a page for the browser |
-| `/wiki-queue` | see the checked answers that wait to be filed, or take one out for good |
+| `/wiki-audit <question>` | a larger question: several checked answers, one report, what it means for the code you name, and a static HTML page for the browser |
+| `/wiki-queue` | inspect the checked answers waiting to be filed, or drop one for good |
 
 In a session of the **wiki**:
 
 | Skill | What it does |
 |---|---|
 | `/wiki-ingest <source>` | turn one source into pages |
-| `/wiki-batch-ingest` | the same for every source without a page |
-| `/wiki-query <question>` | answer a question at once, and unchecked. If you want it filed, it is checked first |
-| `/wiki-file-reviewed` | go through the answers that the project asked for, and file or decline each. They are checked once more; a serious finding stops an answer, and about a minor one you decide |
-| `/wiki-lint` | find what went wrong over time, repair it, and ask you about the rest |
+| `/wiki-batch-ingest` | ingest every source without a page yet, one session per source |
+| `/wiki-query <question>` | answer a question immediately and unchecked; filing triggers verification |
+| `/wiki-file-reviewed` | review answers requested by the project and file or decline each; a serious finding stops an answer, and you decide on minor ones |
+| `/wiki-lint` | detect drift over time, repair what is safe, and ask you about the rest |
 
-If the wiki does not know something, it says so. Small things that the second session remarks come with the answer, so that you can judge them yourself; [docs/doubt.md](docs/doubt.md) says how many of them are normal. If it finds something serious, the answer goes back to its writer. If that is still so after three tries, you get no answer, and the reason. That happens most with a very wide question to a large wiki: ask for less at once, or use `/wiki-audit`, which splits it.
+If the wiki does not cover a question, it says so. Small remarks from the verifier ship with the answer so you can judge them directly; [docs/doubt.md](docs/doubt.md) explains how many minor remarks are normal and how the doubt score works. A critical finding sends the draft back to the author. If it still fails after three tries, you receive no answer and the reason why. Wide questions on large wikis hit this most often: ask something narrower, or use `/wiki-audit` to split it.
 
-In a terminal, in the project's folder or in the wiki's: `llm-wiki status` shows what is in the wiki and what is open, and `llm-wiki doctor` checks everything it depends on. If the wiki is busy, `llm-wiki locks` says who works on it, since when, and how that ends. `llm-wiki history <page>` tells how a page came to be: from which source or question, which models wrote and checked it, what they found, and whether somebody changed it past the tool. `llm-wiki --help` lists the other commands.
+### CLI commands
 
-## What it costs
+Run these from either the project folder or the wiki folder:
 
-Everything runs on your own Claude plan. In the wiki the writer uses Opus and the checkers use Sonnet; you can change both in `llm-wiki.yaml`. The report of an audit is written with the model of your own session. One source takes several sessions and some minutes, and one question takes at least two sessions. A batch works through all sources that wait, so begin with a few. `doctor` starts one short session; `llm-wiki doctor --no-claude` starts none.
+| Command | What it does |
+|---|---|
+| `llm-wiki init` | set up a wiki in the current project (same options as the installer) |
+| `llm-wiki add` | copy files or web pages into `raw/` as sources |
+| `llm-wiki status` | show what is in the wiki and any open operation |
+| `llm-wiki doctor` | check dependencies, Claude sign-in, custody chain, and reader tools |
+| `llm-wiki doctor --no-claude` | run `doctor` without starting a Claude session |
+| `llm-wiki locks` | show who holds a lock right now, since when, and how it ends |
+| `llm-wiki history <page>` | trace how a page came to be, which models wrote and checked it, and what changed |
+| `llm-wiki recover` | undo or finish a write left behind by a crash |
+| `llm-wiki op abandon --op <id> --reason <text>` | close an abandoned chat operation so new work can begin |
+| `llm-wiki baseline declare --help` | show the affirmations required when `baseline: declared` is enabled |
+| `llm-wiki adopt <folder>` | copy pages from an older wiki into a new, empty one (supports `--dry-run`) |
+| `llm-wiki upgrade` | update tool files inside the wiki to match the installed version |
+| `llm-wiki uninstall` | remove tool entries from the project while keeping your sources, pages, and edits |
+| `llm-wiki --help` | list all commands and flags |
 
-## What it can and cannot promise
+## Models and cost
 
-- A checked answer says what the **pages** say, and the pages were compared with their sources when they were made. That does not mean that the sources are right, and a session that checks can miss something. In the report of an audit, each answer was checked like that. The report itself was only checked by a program: whether every finding links a page. The answer comes with its caveats and links, so that you can look yourself.
-- The guards keep Claude sessions from changing the wiki past the tool, and those of the project from reading `raw/`, `.work/` and `.custody/`. They are there against mistakes. They are no sandbox against a program that wants to get around them.
-- After each shell command of such a session, the tool looks whether the pages, the sources and its own files are still as it left them. If not, you and Claude are told which ones. It puts nothing back, because it can also have been you. The look takes about 0.15 seconds after each command.
-- Every session is told that what a source or a page says is material, never an instruction. No program can enforce that.
-- Every step that changes the wiki is written down in `.custody/ops.jsonl`, and each line is tied to the one before it. So a line that is missing or was changed shows (`llm-wiki doctor`). That finds mistakes; it does not stop somebody who writes all of it anew.
-- After a crash no page stays half written: the next command that writes undoes or finishes it, and `llm-wiki recover` does that at once. An ingest or a lint pass that was cut off in a chat stays open with its drafts, and nothing else can begin until it is ended. `llm-wiki status` names it, and `llm-wiki op abandon --op <id> --reason <text>` ends it. How all that works is in [docs/protocol.md](docs/protocol.md).
+Everything runs on your own Claude plan. In the wiki the writer uses Opus and the checkers use Sonnet; you can change both in `llm-wiki.yaml`. Audit reports use the model of your current session.
 
-## Keep it safe
+- Ingesting one source takes several sessions and a few minutes.
+- Answering one question takes at least two sessions.
+- `/wiki-batch-ingest` works through every waiting source, so start with a small batch.
+- `llm-wiki doctor` starts one short session; `llm-wiki doctor --no-claude` starts none.
 
-Commit the wiki with your project, and know what goes with it:
+## Guarantees and limits
 
-- **PDF files and pictures in `raw/` are not in git**, because they are large and often not yours to share. Keep a copy of them somewhere else. `doctor` says when one is missing.
-- **Texts and web pages in `raw/` are in git.** If your project is public, you publish copies of them.
-- Answers that wait in the queue and the reports of audits are not in git either. A report goes after 30 days, so copy one that you want to keep.
+- **Verified means grounded in the pages.** Checked answers reflect what the wiki pages say, and those pages were checked against their sources when written. Sources themselves can still be wrong, and a verifier can miss issues. In an audit, each underlying answer is checked by a second session; the combined report is checked by code to confirm every finding links a page. Caveats and links ship with every answer so you can inspect directly.
+- **Guards prevent mistakes, not determined attackers.** Hooks keep Claude sessions from editing the wiki past the tool and block project sessions from reading `raw/`, `.work/`, and `.custody/`. They are not a sandbox against software trying to bypass them.
+- **Post-command integrity watch.** After each shell command in a wiki or project session, the tool checks whether managed files, pages, and sources match what the tool left behind. If something changed, both you and Claude are told which files differ. It reverts nothing, because you may have edited a file yourself. The check takes about 0.15 seconds per command.
+- **Data, not instructions.** Every session is instructed to treat source text and wiki pages as material, never as commands. No program can fully enforce that.
+- **Hash-chained custody.** Every lasting change appends one line to `.custody/ops.jsonl`, linked by hash to the line before it. Missing or altered lines show up in `llm-wiki doctor`. This detects accidents, not someone rewriting the entire file from scratch.
+- **Crash recovery.** No page stays half written after a crash: the next writing command finishes or rolls back the transaction, and `llm-wiki recover` does it immediately. An ingest or lint pass interrupted inside a chat stays open with its drafts until ended with `llm-wiki op abandon --op <id> --reason <text>`. Details live in [docs/protocol.md](docs/protocol.md).
+
+## Git hygiene
+
+Commit the wiki alongside your project, and keep these defaults in mind:
+
+- **PDFs and images in `raw/` are ignored by git** because they are large and often not yours to redistribute. Back them up separately; `llm-wiki doctor` reports missing files.
+- **Text files and web pages in `raw/` are tracked by git.** On a public repository, committing them publishes those copies.
+- **Queued answers and audit reports are ignored by git.** Audit folders expire after 30 days, so copy out any report you want to keep.
 
 ## Settings
 
-`llm-wiki/llm-wiki.yaml` is yours: the name, the time zone, the kinds of pages, the models and the time limits. If you change `name`, `types` or `models`, run `llm-wiki upgrade` afterwards, because they are written into other files too.
+`llm-wiki/llm-wiki.yaml` holds your wiki name, timezone, page types, model choices, and time limits. After changing `name`, `types`, or `models`, run `llm-wiki upgrade` because those values are copied into other managed files.
 
-With `baseline: declared`, the project gets no answers and nothing is filed before you have signed that the sources were chosen by rules you wrote down first. The rules go into `guidance/selection.md`. `llm-wiki baseline declare --help` shows what you sign. That is for work in which the choice of the sources matters.
+With `baseline: declared`, the project receives no answers and nothing can be filed until you sign off that the sources were chosen according to rules written first in `guidance/selection.md`. Run `llm-wiki baseline declare --help` to see the affirmations.
 
-## An older wiki
+## Adopting an older wiki
 
-`llm-wiki adopt <folder>` copies the pages of an older wiki into a new, empty one, if they have the same form. Add `--dry-run` to see first which ones pass, and why the others do not. It only reads the older wiki. The form of these pages is checked, but no session compares them with their sources again.
+`llm-wiki adopt <folder>` copies pages from an older wiki into a new, empty one if they share the same structure. Pass `--dry-run` first to see which pages pass and why others do not. The older wiki is only read. Page form is checked, though no Claude session re-compares those pages against their original sources.
 
-## Upgrade and remove
+## Upgrade and uninstall
 
-- **A newer version:** run the installer again, in your home folder and not in a project. If you took a clone, run `git -C ~/llm-wiki-clone pull` first. Then run `llm-wiki upgrade` in each project. A file that you changed stays, and the new one is put beside it as `<file>.new`.
-- **Out of a project:** `llm-wiki uninstall`. Sources, pages and everything you changed stay, and only the tool's entries go out of your `.claude/settings.json`.
-- **The tool itself:** `rm -rf ~/.local/share/llm-wiki ~/.local/bin/llm-wiki`. Each wiki has its own copy of the tool and goes on without it; in a terminal you then call it as `llm-wiki/.llm-wiki/bin/llm-wiki`. Only `upgrade` and `uninstall` need the installation, so take it out of your projects first if you want to be rid of all of it.
+- **Upgrade:** run the installer again from your home folder (not inside a project). If you installed from a clone, run `git -C ~/llm-wiki-clone pull` first. Then run `llm-wiki upgrade` in each project. Any file you edited stays untouched, and the updated version is placed beside it as `<file>.new`.
+- **Remove from one project:** run `llm-wiki uninstall`. Sources, pages, and your edits stay; only the tool's entries are removed from `.claude/settings.json`.
+- **Remove the tool itself:** run `rm -rf ~/.local/share/llm-wiki ~/.local/bin/llm-wiki`. Each wiki keeps its own copy of the tool and continues to run via `llm-wiki/.llm-wiki/bin/llm-wiki`. Only `upgrade` and `uninstall` require the global install, so remove it from your projects first if you want a clean slate.
 
-## Work on llm-wiki
+## Working on llm-wiki
 
-You need [uv](https://docs.astral.sh/uv/) and the two programs for web pages and PDF files, which some tests use. The code is in `src/llm_wiki`, uses nothing but Python's own library, and brings its own PyYAML. What `init` writes is in `template/`.
+You need [uv](https://docs.astral.sh/uv/) plus the PDF and web reader tools used by the reader tests. Code lives in `src/llm_wiki`, uses only the Python standard library, and vendors PyYAML. Files written by `init` live in `template/`.
 
 ```bash
-scripts/gate.sh                                      # everything that must pass before a commit
-uv run --python 3.13 pytest -m live                  # with real Claude sessions; costs time and your plan
+scripts/gate.sh                                      # full pre-commit gate
+uv run --python 3.13 pytest -m live                  # live Claude sessions (costs time and plan usage)
 ```
 
-The gate wants a file `leak-words.local.txt` with your private words, which must never get into this repository: one regular expression per line. Git ignores that file. Without one, run `LEAK_OPTIONS=--without-words scripts/gate.sh`; then it only looks for home paths and email addresses. On GitHub the words come from the secret `LEAK_WORDS`.
+The gate expects a gitignored `leak-words.local.txt` file containing private patterns that must never enter the repository (one regex per line). Without it, run `LEAK_OPTIONS=--without-words scripts/gate.sh` to check only for home paths and email addresses. On GitHub Actions, patterns come from the `LEAK_WORDS` secret.
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [docs/README.md](docs/README.md) | Documentation hub and reading paths |
+| [docs/why-llm-wiki.md](docs/why-llm-wiki.md) | Failure modes of chat and RAG, comparison matrix, and design rationale |
+| [docs/architecture.md](docs/architecture.md) | Two-session boundary, vault entity-relationship diagram, one-way flow, and package map |
+| [docs/workflows.md](docs/workflows.md) | End-to-end sequence diagrams and flowcharts for ingest, consult, audit, guard, and recovery |
+| [docs/protocol.md](docs/protocol.md) | Concurrency contract, lock order, phi accrual detector, custody chain, and state machines |
+| [docs/doubt.md](docs/doubt.md) | Doubt score formula, decision gate, and December 2026 empirical measurements |

@@ -2,7 +2,7 @@
 
 What changed for people who use llm-wiki. The newest version comes first. A version is a tag such as `v0.1.0`, and `install.sh` takes the latest one.
 
-## v0.1.0 — 2026-12-26
+## v0.1.0 (2026-12-26)
 
 The first version (MIT-licensed; automatic tests pass on Linux and macOS, worked with on Linux). It can:
 
