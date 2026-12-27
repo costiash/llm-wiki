@@ -177,8 +177,6 @@ class _Reader:
         self.given: list[tuple[str, str]] = []  # and this
         self.waiting: list[tuple[Command, str, bool, bool]] = []  # here-documents whose text comes after this line
 
-    # -- commands -------------------------------------------------------------------------------------------------
-
     def script(self) -> Command:
         found = self._list(frozenset())
         if self.at < len(self.text):
@@ -397,8 +395,6 @@ class _Reader:
                                   self.at < len(self.text) else "it ends in the middle")
         return found
 
-    # -- signs between words --------------------------------------------------------------------------------------
-
     def _bare(self) -> str:
         """Return the word that comes next, if it is one without quotes and the like. Stay in front of it."""
         match = _BARE.match(self.text, self.at)
@@ -487,8 +483,6 @@ class _Reader:
                 command.stdin = reader._in_quotes("")
                 command.inner += reader.inner
                 command.given += reader.given
-
-    # -- words ----------------------------------------------------------------------------------------------------
 
     def _word(self) -> str:
         parts = []

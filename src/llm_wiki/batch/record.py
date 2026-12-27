@@ -98,9 +98,6 @@ def signs(vault: Vault) -> Path:
     return vault.batch / "signs.json"
 
 
-# Which sources.
-
-
 def waiting(wiki: Wiki) -> list[Source]:
     live = pages.files(wiki.vault)
     return [row for row in sources.load(wiki.vault) if row.page not in live]

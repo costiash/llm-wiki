@@ -217,9 +217,6 @@ def _what_came(wiki: Wiki, ask: record.Ask) -> Verified | LeftOut:
     return answer
 
 
-# The drafts
-
-
 def checked_report(wiki: Wiki, audit: Audit, found: Evidence) -> Report:
     text = audit.read(REPORT)
     if not found.answers:
@@ -332,9 +329,6 @@ def _cut(text: str) -> str:
     return f"`{flat[:80]}{'…' * (len(flat) > 80)}`"
 
 
-# The answer in the words of the project
-
-
 def checked_answer(wiki: Wiki, audit: Audit, found: Evidence, report: Report) -> Answer:
     question = audit.read(QUESTION)
     title, start, parts, titles = _sections(audit.read(ANSWER))
@@ -427,9 +421,6 @@ def _in_project(vault: Vault, name: str) -> Path | None:
         if path.exists() and root in path.parents and not {vault.root.resolve()} & {path, *path.parents}:
             return path
     return None
-
-
-# What the tool makes of the drafts
 
 
 def caveats(found: Evidence, report: Report) -> list[tuple[str, str]]:

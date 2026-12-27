@@ -222,8 +222,6 @@ def _before(tests: Sequence[str]) -> list[tuple[str, str]]:
     return list(zip(group[::3], group[1::3], strict=False))
 
 
-# -- git ------------------------------------------------------------------------------------------------------------
-
 _LOG = ("SGOLnl", ("author", "committer", "grep", "since", "until", "after", "before", "max-count", "skip", "date",
                    "output", "diff-filter", "src-prefix", "dst-prefix", "find-object"))
 _MESSAGE = ("mFCct", ("message", "file", "author", "date", "fixup", "squash", "template", "reuse-message",
@@ -344,8 +342,6 @@ def left_out(args: Sequence[str]) -> list[LeftOut]:
             found += [LeftOut(match[3], frozenset(magic))] if "exclude" in magic else []
     return found
 
-
-# -- code -----------------------------------------------------------------------------------------------------------
 
 _NO_PATHS = {"replace", "sub", "subn", "write", "write_text", "writelines", "print", "startswith", "endswith", "append",
              "add_argument", "compile", "search", "match", "fullmatch", "findall", "split", "count", "index", "info"}

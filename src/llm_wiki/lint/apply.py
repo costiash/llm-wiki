@@ -280,9 +280,6 @@ def _unmerged(work: _Work, draft: Page) -> str | None:
     return None
 
 
-# Repairs that need no author.
-
-
 def _index(_: _Work) -> Repair:
     return Repair()  # every write makes the index anew
 
@@ -584,9 +581,6 @@ def _used(work: _Work, operation: Operation) -> None:
             (staging / name).unlink()
     operation.base, operation.passed = {}, {}
     state.save_operation(work.wiki.vault, operation)
-
-
-# Everything but a yes.
 
 
 def rejected(wiki: Wiki, op_id: str, numbers: Sequence[int], *, for_good: bool = False) -> list[str]:
