@@ -1,8 +1,12 @@
 ![llm-wiki social preview](assets/social-preview.png)
 
+[![Interactive Webpage](https://img.shields.io/badge/Interactive_Webpage-costiash.github.io%2Fllm--wiki-2438c9?style=for-the-badge)](https://costiash.github.io/llm-wiki/)
+
 # llm-wiki
 
 A source-grounded research wiki for your project that Claude writes, an independent session checks, and deterministic code commits atomically as plain Markdown.
+
+Built on Andrej Karpathy's [llm-wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) idea, with the checks I found missing when I first tried it as is.
 
 ![version v0.1.0](https://img.shields.io/badge/version-v0.1.0-0969da)
 ![MIT License](https://img.shields.io/badge/license-MIT-3fb950)
