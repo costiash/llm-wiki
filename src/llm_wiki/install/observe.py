@@ -40,9 +40,8 @@ _SECRET_FILE = re.compile(
     r"\.?(netrc|npmrc|pypirc|htpasswd|pgpass)|"
     r".*(secret(?![aeio])|credential|password|passwd|private[-_]?key|api[-_]?key|token(?!i[sz]))",
     re.IGNORECASE)
-# What stands before a secret, such as DB_BARE= or "Password:", and how some of them begin. Any line can come, so
-# nothing here may look at the same letters again and again.
-# "First pass: collect the pages" is no label.
+# Secret label prefixes (e.g. DB_BARE=, "Password:"); bounded quantifiers prevent backtracking on arbitrary lines.
+# "First pass: collect the pages" is intentionally excluded.
 _BARE = r"(?:^\W{0,10}|(?<=[_.\"'{-])|(?<=, ))pass"
 _WORD = (rf"(?:pass(?:word|wd|phrase|code)|{_BARE}|pwd|\bpw\b|secret|token|credential|authorization|(?:api|access|"
          r"private|secret|auth|account|client|encryption|signing)[-_ .]?(?:key|id))")

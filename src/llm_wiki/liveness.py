@@ -34,9 +34,8 @@ class Patience:
     spread: float
 
 
-# Claude Code itself gives up on an answer that stalls, after three to five minutes, and asks again. So it gets the
-# time for that. With these numbers a session that was never slow before is suspicious after about 240 seconds and gone
-# after about 370; one that waits for a tool after about 380 and 640. A slow session gets more.
+# Allows time for Claude Code's 3-5 minute stall retry. A steady session turns suspicious/gone at ~240s/370s
+# (~380s/640s while waiting on a tool); slower sessions adapt upward.
 PATIENCE = {
     protocol.STARTING: Patience(200, 30),
     protocol.WORKING: Patience(200, 30),

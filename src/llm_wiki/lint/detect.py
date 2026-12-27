@@ -167,9 +167,6 @@ def refused(this: Pass) -> frozenset[str]:
                      if finding.kind in {"stale", "stale-by-citation"} and finding.state == REJECTED)
 
 
-# What the code can see by itself.
-
-
 def _index(look: Look) -> Iterator[Finding]:
     if index.render(look.pages, look.wiki.schema).encode() != state.read_bytes(look.wiki.vault.index):
         yield Finding("index", [], "index.md does not say what the pages say")
@@ -503,9 +500,6 @@ DETECTORS: dict[str, Callable[[Look], Iterable[Finding]]] = {
     "words about the wiki": _wiki_words,
     "the last checkpoint": _checkpoint,
 }
-
-
-# What only somebody who reads the pages can see.
 
 
 def sweep_file(number: int) -> str:

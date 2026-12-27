@@ -531,8 +531,6 @@ class _Program:
                     for keyword in call.keywords:
                         self._set(ast.Name(own.get(keyword.arg or "", "")), keyword.value)
 
-    # -- values ---------------------------------------------------------------------------------------------------
-
     def _called(self, function: ast.expr) -> str:
         """Return the last part of the name of a function."""
         if isinstance(function, ast.Attribute):
@@ -895,8 +893,6 @@ class _Program:
         if isinstance(node, ast.Attribute):  # os.path
             return self._is_module(node.value)
         return isinstance(node, ast.Name) and node.id in self.modules
-
-    # -- changes --------------------------------------------------------------------------------------------------
 
     def changes(self) -> Changes:
         found = Changes()

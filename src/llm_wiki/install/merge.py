@@ -234,9 +234,6 @@ def hooks_with(data: bytes | None, event: str, command: re.Pattern[str]) -> list
             and (match := command.search(hook["command"]))]
 
 
-# Cutting out
-
-
 def _take(text: str, part: str, key: str, item: object) -> str:
     """Cut one item out of a list. A hook goes by its command, because a person may have changed what is around it."""
     outer = _member(text, _start(text), part, dict)
@@ -287,9 +284,6 @@ def _drop_empty(text: str, name: str) -> str:
     members = _parts(text, at)
     number = next((number for number, member in enumerate(members) if member.key == part), None)
     return text if number is None or members[number].value not in ([], {}) else _cut(text, members, number)
-
-
-# Reading JSON with the place of everything in it
 
 
 def _text(data: bytes) -> tuple[str, str]:
@@ -343,9 +337,6 @@ def _member(text: str, at: int, key: str, kind: type) -> _Part | None:
     if found and not isinstance(found[0].value, kind):
         raise RefusedError(f'"{key}" holds something else than Claude Code expects there')
     return found[0] if found else None
-
-
-# Writing in the way the file is written
 
 
 def _insertion(text: str, at: int, value: object, key: str | None = None) -> tuple[int, str]:

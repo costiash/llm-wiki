@@ -119,7 +119,7 @@ main() {
   set -euo pipefail
   unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
   export GIT_TERMINAL_PROMPT=0
-  local repo=${LLM_WIKI_REPO:-https://github.com/OWNER/llm-wiki} from='' dry='' yes='' input=/dev/null
+  local repo=${LLM_WIKI_REPO:-https://github.com/costiash/llm-wiki} from='' dry='' yes='' input=/dev/null
   local options=()
   while [ $# -gt 0 ]; do
     case $1 in
