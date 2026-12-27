@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="en" id="top">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      var saved = localStorage.getItem("color-scheme");
+      if (saved === "light" || saved === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch (e) {}
+  </script>
+  <title>llm-wiki: Verified research wikis for Claude Code</title>
+  <meta name="description" content="A compounding Markdown research wiki in your repository: written by Claude, checked by separate sessions, committed atomically with a hash chain, and readable in Obsidian.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="llm-wiki: Verified research wikis for Claude Code">
+  <meta property="og:description" content="A research wiki that proves every claim. Atomic commits, independent verification sessions, a SHA-256 custody chain, and zero runtime dependencies.">
+  <meta property="og:image" content="assets/social-preview.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="llm-wiki wordmark beside interlocking cobalt verification-chain links over a framed archival folio">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="llm-wiki: Verified research wikis for Claude Code">
+  <meta name="twitter:description" content="Compounding Markdown research wikis for Claude Code with independent verification and atomic hash-chained commits.">
+  <meta name="twitter:image" content="assets/social-preview.png">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="scroll-thread" id="scroll-thread" aria-hidden="true"></div>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header" id="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#top">
+        <svg class="brand-mark" width="32" height="20" viewBox="0 0 32 20" aria-hidden="true" focusable="false">
+          <rect x="2" y="4" width="16" height="12" rx="6" fill="none" stroke="currentColor" stroke-width="2.6"/>
+          <rect x="14" y="4" width="16" height="12" rx="6" fill="none" stroke="var(--accent)" stroke-width="2.6"/>
+          <circle cx="16" cy="2.6" r="2" fill="var(--care-mark)"/>
+        </svg>
+        <span class="brand-name">llm-wiki</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <button class="menu-button" type="button" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
+          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+            <path d="M3 5h14M3 10h14M3 15h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <span>Menu</span>
+        </button>
+
+        <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="#architecture">Vault model</a></li>
+          <li><a href="#doubt-lab">Doubt lab</a></li>
+          <li><a href="#protocol">Protocol</a></li>
+          <li><a href="#install">Install</a></li>
+          <li><a href="https://github.com/costiash/llm-wiki" rel="noopener noreferrer">GitHub</a></li>
+        </ul>
+      </nav>
+
+      <button id="theme-toggle" class="theme-toggle" type="button">
+        <span class="theme-state theme-to-dark">
+          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+            <path d="M15.8 12.6A6.5 6.5 0 0 1 7.4 4.2a6.6 6.6 0 1 0 8.4 8.4Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+          </svg>
+          <span class="sr-only">Switch to dark theme</span>
+        </span>
+        <span class="theme-state theme-to-light">
+          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+            <circle cx="10" cy="10" r="3.6" fill="none" stroke="currentColor" stroke-width="1.7"/>
+            <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          </svg>
+          <span class="sr-only">Switch to light theme</span>
+        </span>
+      </button>
+    </div>
+  </header>
+
+  <main id="main-content" tabindex="-1">
+    <section class="hero-band" aria-labelledby="hero-title">
+      <div class="band-inner hero-grid">
+        <div class="hero-copy">
+          <h1 id="hero-title">A research wiki that proves every claim.</h1>
+          <p class="hero-lead">
+            Feed papers, web pages, and notes into a folder of Markdown files inside your repository. Claude drafts structured pages with a link behind every claim; separate Claude sessions check each draft against its source before the tool commits atomically with a hash chain. Open the same folder in Obsidian anytime.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#install">Install in your project</a>
+            <a class="btn btn-secondary" href="#architecture">Inspect the vault model</a>
+          </div>
+          <dl class="hero-facts" aria-label="Release facts">
+            <div><dt>Release</dt><dd>v0.1.0</dd></div>
+            <div><dt>License</dt><dd>MIT License</dd></div>
+            <div><dt>Runtime</dt><dd>Python 3.10+</dd></div>
+            <div><dt>Dependencies</dt><dd>Zero runtime dependencies</dd></div>
+          </dl>
+        </div>
+
+        <figure class="plate hero-plate">
+          <div class="plate-frame">
+            <picture>
+              <source srcset="assets/hero-dossier.webp" type="image/webp">
+              <img src="assets/hero-dossier.jpg" width="1152" height="864" fetchpriority="high" alt="Isometric archival line print showing stacked source folios joined by twin cobalt chain links through a slotted sorting gate and inspection lens into an open stitched tabbed research ledger bearing a cobalt and amber custody seal.">
+            </picture>
+          </div>
+          <figcaption class="plate-caption">
+            <span class="plate-id">Plate I</span>
+            <span>Source folios pass through cobalt chain links, a slotted sorting gate, and an inspection lens before landing inside a stitched, seal-stamped ledger.</span>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="band band-sheet reveal-section" id="architecture" aria-labelledby="arch-title">
+      <div class="band-inner">
+        <div class="section-head">
+          <h2 id="arch-title">Architecture and custody workbench</h2>
+          <p class="section-intro">Two Claude sessions keep drafting separated from reading. One append-only ledger ties every committed change to the step before it.</p>
+        </div>
+
+        <div class="tabs-bar" role="tablist" aria-label="Architecture inspection views">
+          <button id="tab-vault" class="tab-btn" type="button" role="tab" aria-selected="true" aria-controls="panel-vault" tabindex="0">Two-layer vault inspector</button>
+          <button id="tab-custody" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-custody" tabindex="-1">Custody hash-chain simulator</button>
+        </div>
+
+        <div id="panel-vault" class="tab-panel" role="tabpanel" aria-labelledby="tab-vault" tabindex="0">
+          <div class="workbench-controls" role="group" aria-label="Filter vault paths by write policy">
+            <span class="control-label" id="vault-filter-label">Filter paths:</span>
+            <div class="filter-group" aria-labelledby="vault-filter-label">
+              <button class="filter-btn is-active" type="button" data-filter="all" aria-pressed="true">All paths (7)</button>
+              <button class="filter-btn" type="button" data-filter="project-ro" aria-pressed="false">Read-only for project</button>
+              <button class="filter-btn" type="button" data-filter="tool-only" aria-pressed="false">Tool-only writes</button>
+            </div>
+          </div>
+
+          <div class="vault-split">
+            <div class="vault-list-col">
+              <ul id="vault-list" class="ledger-list" aria-label="Vault directory entries">
+                <li data-scope="tool-only">
+                  <button class="vault-row is-selected" type="button" data-path="raw" aria-pressed="true">
+                    <span class="row-dot dot-locked" aria-hidden="true"></span>
+                    <code class="row-path">raw/</code>
+                    <span class="row-meta">Immutable sources</span>
+                  </button>
+                </li>
+                <li data-scope="project-ro tool-only">
+                  <button class="vault-row" type="button" data-path="wiki" aria-pressed="false">
+                    <span class="row-dot dot-verified" aria-hidden="true"></span>
+                    <code class="row-path">wiki/</code>
+                    <span class="row-meta">Verified pages</span>
+                  </button>
+                </li>
+                <li data-scope="project-ro tool-only">
+                  <button class="vault-row" type="button" data-path="derived" aria-pressed="false">
+                    <span class="row-dot dot-amber" aria-hidden="true"></span>
+                    <code class="row-path">wiki/derived/</code>
+                    <span class="row-meta">Filed answers</span>
+                  </button>
+                </li>
+                <li data-scope="tool-only">
+                  <button class="vault-row" type="button" data-path="ops" aria-pressed="false">
+                    <span class="row-dot dot-locked" aria-hidden="true"></span>
+                    <code class="row-path">.work/ops/</code>
+                    <span class="row-meta">Draft staging</span>
+                  </button>
+                </li>
+                <li data-scope="tool-only">
+                  <button class="vault-row" type="button" data-path="custody" aria-pressed="false">
+                    <span class="row-dot dot-verified" aria-hidden="true"></span>
+                    <code class="row-path">.custody/ops.jsonl</code>
+                    <span class="row-meta">Hash-chained ledger</span>
+                  </button>
+                </li>
+                <li data-scope="project-ro tool-only">
+                  <button class="vault-row" type="button" data-path="claude" aria-pressed="false">
+                    <span class="row-dot dot-locked" aria-hidden="true"></span>
+                    <code class="row-path">.claude/</code>
+                    <span class="row-meta">Skills and guards</span>
+                  </button>
+                </li>
+                <li data-scope="project-ro">
+                  <button class="vault-row" type="button" data-path="config" aria-pressed="false">
+                    <span class="row-dot dot-amber" aria-hidden="true"></span>
+                    <code class="row-path">CHARTER.md &amp; llm-wiki.yaml</code>
+                    <span class="row-meta">Human-owned settings</span>
+                  </button>
+                </li>
+              </ul>
+              <p id="vault-empty" class="empty-state" hidden>No vault paths match the active filter. Switch back to All paths to inspect every directory.</p>
+            </div>
+
+            <div class="vault-detail-col" id="vault-detail" aria-live="polite">
+              <div class="dossier-head">
+                <span class="dossier-kicker">Selected entry</span>
+                <h3 id="detail-title"><code>raw/</code></h3>
+                <p id="detail-summary">Original papers, web pages, and Markdown notes added with <code>llm-wiki add</code>. Once written, source files never change.</p>
+              </div>
+              <dl class="dossier-table">
+                <div><dt>Who writes it</dt><dd id="detail-writer"><code>llm-wiki add</code> only</dd></div>
+                <div><dt>Project session</dt><dd id="detail-project">Denied (Read and Edit blocked by guard and settings)</dd></div>
+                <div><dt>Wiki session</dt><dd id="detail-wiki">Read only (Edit denied; writers read sources to draft)</dd></div>
+                <div><dt>Git policy</dt><dd id="detail-git">Text and Markdown tracked; PDFs and images ignored by <code>.gitignore</code></dd></div>
+              </dl>
+              <div class="code-block">
+                <div class="code-label" id="detail-snippet-label">Structural example</div>
+                <pre role="region" aria-labelledby="detail-snippet-label" tabindex="0"><code id="detail-snippet">raw/
+  hayashibara-2004.pdf      # ignored by git; back up separately
+  article-notes.md          # tracked in git if your repo is public
+wiki/.state/sources.json    # tracks each source id, path, and sha256</code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-custody" class="tab-panel" role="tabpanel" aria-labelledby="tab-custody" tabindex="0" hidden="until-found">
+          <div class="custody-toolbar">
+            <p class="custody-note">Illustrative <code>.custody/ops.jsonl</code> sequence modeled on the Hayashibara et al. (2004) reference cited in <code>docs/protocol.md</code>. Real SHA-256 digests link each step to the line before it.</p>
+            <div class="custody-actions">
+              <button id="btn-tamper" class="btn btn-secondary" type="button">Simulate unrecorded edit</button>
+              <button id="btn-empty-vault" class="btn btn-ghost" type="button" aria-pressed="false">Inspect empty vault</button>
+            </div>
+          </div>
+
+          <div id="custody-status" class="status-banner is-ok" role="status" aria-live="polite">
+            <svg class="status-icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+              <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/>
+              <path d="m6.5 10.2 2.3 2.3 4.8-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <div>
+              <strong id="custody-status-title">Chain verified: no gap across 4 recorded steps</strong>
+              <p id="custody-status-text"><code>llm-wiki doctor</code> confirms every <code>prev</code> digest matches the SHA-256 of the preceding line and every <code>before</code> hash matches the prior <code>after</code> hash.</p>
+            </div>
+          </div>
+
+          <div id="custody-empty" class="empty-state-panel" hidden>
+            <h3>No custody steps recorded yet</h3>
+            <p>A brand-new wiki before <code>llm-wiki init</code> completes has no <code>.custody/ops.jsonl</code> entries. Once initialized, line 1 is an <code>init</code> record with <code>"prev": ""</code>, and every subsequent write appends one hash-linked line inside the same <code>tx.json</code> transaction.</p>
+          </div>
+
+          <div id="custody-chain-wrap" class="chain-sim" aria-label="Custody hash chain records">
+            <ol class="chain-grid" id="custody-list">
+              <li class="chain-node" data-step="0">
+                <div class="node-head">
+                  <span class="node-num">Step 2</span>
+                  <code class="node-kind">add</code>
+                  <span class="node-state state-ok">Link intact</span>
+                </div>
+                <p class="node-subject"><code>raw/hayashibara-2004.pdf</code></p>
+                <dl class="node-hashes">
+                  <div><dt>prev</dt><dd><code>fea7f4c8aaec</code> (init)</dd></div>
+                  <div><dt>file hash</dt><dd><code>null -&gt; 9c1d7e4a2b80</code></dd></div>
+                  <div><dt>line sha256</dt><dd><code>c9d7373909ba</code></dd></div>
+                </dl>
+              </li>
+
+              <li class="chain-link-cell" aria-hidden="true" data-link="1">
+                <svg class="link-svg" width="44" height="22" viewBox="0 0 44 22" focusable="false">
+                  <rect x="2" y="4" width="22" height="14" rx="7" fill="none" stroke="currentColor" stroke-width="2.6"/>
+                  <rect x="20" y="4" width="22" height="14" rx="7" fill="none" stroke="currentColor" stroke-width="2.6"/>
+                </svg>
+              </li>
+
+              <li class="chain-node" data-step="1">
+                <div class="node-head">
+                  <span class="node-num">Step 3</span>
+                  <code class="node-kind">ingest</code>
+                  <span class="node-state state-ok">Link intact</span>
+                </div>
+                <p class="node-subject"><code>wiki/phi-accrual-detector.md</code></p>
+                <dl class="node-hashes">
+                  <div><dt>prev</dt><dd><code>c9d7373909ba</code></dd></div>
+                  <div><dt>index.md</dt><dd><code>22df4189 -&gt; 84a17e65</code></dd></div>
+                  <div><dt>line sha256</dt><dd><code>c2b2c376b34a</code></dd></div>
+                </dl>
+              </li>
+
+              <li class="chain-link-cell" id="tamper-link" aria-hidden="true" data-link="2">
+                <svg class="link-svg" width="44" height="22" viewBox="0 0 44 22" focusable="false">
+                  <rect x="2" y="4" width="22" height="14" rx="7" fill="none" stroke="currentColor" stroke-width="2.6"/>
+                  <rect x="20" y="4" width="22" height="14" rx="7" fill="none" stroke="currentColor" stroke-width="2.6"/>
+                </svg>
+              </li>
+
+              <li class="chain-node" id="tamper-node" data-step="2">
+                <div class="node-head">
+                  <span class="node-num">Step 4</span>
+                  <code class="node-kind">file</code>
+                  <span class="node-state state-ok" id="step4-state">Link intact</span>
+                </div>
+                <p class="node-subject"><code>wiki/derived/derived-phi-thresholds.md</code></p>
+                <dl class="node-hashes">
+                  <div><dt>prev</dt><dd><code>c2b2c376b34a</code></dd></div>
+                  <div><dt>index.md</dt><dd><code id="step4-before">84a17e65</code> -&gt; <code>b120f9e4</code></dd></div>
+                  <div><dt>line sha256</dt><dd><code id="step4-hash">9685dac838e1</code></dd></div>
+                </dl>
+              </li>
+
+              <li class="chain-link-cell" id="after-tamper-link" aria-hidden="true" data-link="3">
+                <svg class="link-svg" width="44" height="22" viewBox="0 0 44 22" focusable="false">
+                  <rect x="2" y="4" width="22" height="14" rx="7" fill="none" stroke="currentColor" stroke-width="2.6"/>
+                  <rect x="20" y="4" width="22" height="14" rx="7" fill="none" stroke="currentColor" stroke-width="2.6"/>
+                </svg>
+              </li>
+
+              <li class="chain-node" id="after-tamper-node" data-step="3">
+                <div class="node-head">
+                  <span class="node-num">Step 5</span>
+                  <code class="node-kind">lint</code>
+                  <span class="node-state state-ok" id="step5-state">Link intact</span>
+                </div>
+                <p class="node-subject"><code>wiki/phi-accrual-detector.md</code></p>
+                <dl class="node-hashes">
+                  <div><dt>prev</dt><dd><code>9685dac838e1</code></dd></div>
+                  <div><dt>page hash</dt><dd><code>e3b098a7 -&gt; d9401f27</code></dd></div>
+                  <div><dt>line sha256</dt><dd><code>1a58d5962b12</code></dd></div>
+                </dl>
+              </li>
+            </ol>
+
+            <div class="code-block custody-diag">
+              <div class="code-label" id="diag-label">Diagnostic output (llm-wiki doctor / guard --after)</div>
+              <pre role="region" aria-labelledby="diag-label" tabindex="0"><code id="custody-diag-text">ok      the history has no gap (5 steps, starting with init)
+ok      every page is as the tool wrote it</code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-desk reveal-section" id="doubt-lab" aria-labelledby="doubt-title">
+      <div class="band-inner doubt-grid">
+        <div class="doubt-lab-col">
+          <div class="section-head">
+            <h2 id="doubt-title">Doubt score lab</h2>
+            <p class="section-intro">A verifier reading closely nearly always finds small remarks. Doubt applies the phi accrual failure detector idea to text: it measures how unlikely this many minor remarks are for a normal draft of the same length.</p>
+          </div>
+
+          <form class="lab-controls" id="doubt-form" aria-label="Doubt score inputs" onsubmit="return false;">
+            <div class="range-field">
+              <div class="range-head">
+                <label for="words-input">Draft length (words)</label>
+                <output id="words-output" for="words-input">1,000</output>
+              </div>
+              <input id="words-input" type="range" min="100" max="2000" step="50" value="1000">
+              <p class="field-hint">Answers shorter than 250 words count as 250 words (<code>_SHORTEST = 250</code>).</p>
+            </div>
+
+            <div class="range-field">
+              <div class="range-head">
+                <label for="remarks-input">Minor remarks from verifier</label>
+                <output id="remarks-output" for="remarks-input">4</output>
+              </div>
+              <input id="remarks-input" type="range" min="0" max="16" step="1" value="4">
+              <p class="field-hint">Baseline rate is 4 minor remarks per 1,000 words (<code>USUAL = 4 / 1000</code>).</p>
+            </div>
+
+            <div class="check-row">
+              <input id="critical-input" type="checkbox">
+              <label for="critical-input">Includes a critical finding (unsupported claim that would mislead a reader)</label>
+            </div>
+
+            <div class="preset-row" role="group" aria-label="Presets from docs/doubt.md">
+              <button class="preset-btn" type="button" data-words="250" data-remarks="3" data-critical="false">Short draft at bar (250w, 3)</button>
+              <button class="preset-btn" type="button" data-words="1000" data-remarks="8" data-critical="false">1,000-word draft at bar (1,000w, 8)</button>
+              <button class="preset-btn" type="button" data-words="1000" data-remarks="3" data-critical="true">Planted mistake (critical)</button>
+            </div>
+          </form>
+
+          <div id="doubt-verdict" class="verdict-panel is-pass" role="status" aria-live="polite">
+            <div class="verdict-top">
+              <span class="verdict-badge" id="verdict-badge">Passes with remarks</span>
+              <span class="verdict-score">doubt <strong id="doubt-value">0.24</strong></span>
+            </div>
+            <div class="verdict-chain" id="doubt-chain" aria-hidden="true">
+              <span class="mini-link"></span><span class="mini-link"></span><span class="mini-link"></span><span class="mini-link"></span><span class="mini-link"></span><span class="mini-link"></span>
+            </div>
+            <p class="verdict-copy" id="verdict-copy">Expected minor remarks for 1,000 words: 4.00. Because doubt stays below 1.00 and there is no critical finding, the answer goes out with its 4 minor remarks attached so you can inspect them.</p>
+            <p class="formula-line"><code>doubt = floor(100 * min(max(0, -log10(P(X &gt;= k))), 99)) / 100</code> with <code>X ~ Poisson(expected)</code> (exact port of <code>src/llm_wiki/ask/doubt.py</code>).</p>
+          </div>
+        </div>
+
+        <div class="doubt-evidence-col">
+          <h3>The four decision rules</h3>
+          <ol class="rule-list">
+            <li><strong>One critical remark sends the draft back.</strong> Critical means a reader with only the answer would believe or do something the pages do not support.</li>
+            <li><strong>Minor remarks travel with the answer.</strong> Whoever asked reads them directly and knows nobody re-checked them.</li>
+            <li><strong>Doubt of 1.00 or higher triggers a rewrite.</strong> A usual first draft hits that bar about 1 in 18 times in measured checks.</li>
+            <li><strong>Small remarks alone never cost the answer.</strong> If repair times out or breaks, the earlier draft goes out with its remarks, unless a later draft reveals something critical.</li>
+          </ol>
+
+          <div class="evidence-block">
+            <h3>Empirical measurements (December 2026)</h3>
+            <p class="evidence-caption">From <code>docs/doubt.md</code>: one large wiki, Opus author, Sonnet verifier, 24 questions. Each check ran in an isolated session.</p>
+            <div class="table-wrap" role="region" aria-label="December 2026 doubt measurements table" tabindex="0">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Drafts</th>
+                    <th scope="col">Checks</th>
+                    <th scope="col">No remark</th>
+                    <th scope="col">Critical</th>
+                    <th scope="col">Minor / check</th>
+                    <th scope="col">Doubt &gt;= 1</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">24 first drafts</th>
+                    <td>96</td>
+                    <td>9</td>
+                    <td>17</td>
+                    <td>3.8</td>
+                    <td>4</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Same 24, clearer verifier text</th>
+                    <td>48</td>
+                    <td>5</td>
+                    <td>7</td>
+                    <td>3.9</td>
+                    <td>4</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">22 repaired once</th>
+                    <td>44</td>
+                    <td>7</td>
+                    <td>2</td>
+                    <td>2.6</td>
+                    <td>0</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">24 with one planted serious mistake</th>
+                    <td>96</td>
+                    <td>0</td>
+                    <td>96</td>
+                    <td>3.0</td>
+                    <td>1</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">12 with 2 to 5 planted slips</th>
+                    <td>24</td>
+                    <td>0</td>
+                    <td>8</td>
+                    <td>4.6</td>
+                    <td>4</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">12 with 6 to 15 planted slips</th>
+                    <td>24</td>
+                    <td>0</td>
+                    <td>18</td>
+                    <td>5.9</td>
+                    <td>6</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="caveat-note">
+              <span class="care-dot" aria-hidden="true"></span>
+              <span>Doubt detects carelessness, not every error. In 380 audited remarks from row 1, 376 were accurate, yet 22 of 39 misleading findings were labeled minor. Read the attached remarks.</span>
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-sheet reveal-section" id="protocol" aria-labelledby="protocol-title">
+      <div class="band-inner protocol-grid">
+        <figure class="plate custody-plate">
+          <div class="plate-frame">
+            <picture>
+              <source srcset="assets/custody-chain.webp" type="image/webp">
+              <img src="assets/custody-chain.jpg" width="1344" height="756" loading="lazy" alt="Overhead split technical desk drawing with drafting folio, pinned notes, and amber-collared fountain pen on the left, separated by a cobalt caliper rule from an open ledger with cobalt and brick-red check marks under a magnifying lens on the right, resting above interlocking cobalt oval chain links with one amber registration dot.">
+            </picture>
+          </div>
+          <figcaption class="plate-caption">
+            <span class="plate-id">Plate II</span>
+            <span>Split desk separation: drafting folio on the left, independent magnifying lens marking cobalt confirmations and brick-red findings on the right, bound by an interlocking hash chain below.</span>
+          </figcaption>
+        </figure>
+
+        <div class="protocol-col">
+          <div class="section-head">
+            <h2 id="protocol-title">Adversarial review and crash-safe protocol</h2>
+            <p class="section-intro">Every session, verifier, batch driver, and write can die or hang. These four mechanisms from <code>docs/protocol.md</code> keep the vault whole without a background daemon.</p>
+          </div>
+
+          <div class="accordion-list">
+            <details name="protocol-pillars" open>
+              <summary>
+                <span class="summary-text">Atomic <code>tx.json</code> commits</span>
+                <span class="summary-toggle" aria-hidden="true"></span>
+              </summary>
+              <div class="disclosure-body">
+                <p>No page, index, log, or ledger is modified directly. Before touching live files, the writer saves complete <code>before-N</code> and <code>after-N</code> copies alongside <code>tx.json</code>. Each file moves into place atomically; deleting <code>tx.json</code> is the commit.</p>
+                <p>If a process crashes mid-write, the very next command that acquires the write lock restores every moved file from <code>before-N</code>, or you can run <code>llm-wiki recover</code> immediately. No page stays half written.</p>
+              </div>
+            </details>
+
+            <details name="protocol-pillars">
+              <summary>
+                <span class="summary-text">Phi-accrual liveness (<code>phi = 1</code> silent, <code>phi = 8</code> lost)</span>
+                <span class="summary-toggle" aria-hidden="true"></span>
+              </summary>
+              <div class="disclosure-body">
+                <p>Fixed timeouts either kill slow sessions or wait too long on dead ones. The watcher measures how far apart output bursts usually arrive and computes <code>phi = -log10(P(silence &gt;= now))</code>. At <code>phi = 1</code>, <code>llm-wiki status</code> flags the session as <code>silent</code>. At <code>phi = 8</code>, it stops the process and retries.</p>
+                <div class="table-wrap" role="region" aria-label="Measured phi accrual timings" tabindex="0">
+                  <table class="data-table compact-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">State (Claude Code 2.1.358)</th>
+                        <th scope="col">Always fine</th>
+                        <th scope="col">Silent after</th>
+                        <th scope="col">Lost after</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <th scope="row">Starting, working</th>
+                        <td>200 s</td>
+                        <td>~4 min</td>
+                        <td>~6 min</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Waiting in a tool</th>
+                        <td>300 s</td>
+                        <td>~6 to 7 min</td>
+                        <td>~11 min</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </details>
+
+            <details name="protocol-pillars">
+              <summary>
+                <span class="summary-text">Four-level lock order, zero server</span>
+                <span class="summary-toggle" aria-hidden="true"></span>
+              </summary>
+              <div class="disclosure-body">
+                <p><code>src/llm_wiki/keeper.py</code> holds every lock in one strict order so two processes cannot deadlock in a circle: <strong>batch -&gt; question -&gt; write -&gt; operation</strong>. The first three belong to the process and are dropped automatically by the operating system kernel on crash or kill.</p>
+                <p>Only the <code>operation</code> lock persists on disk, because uncommitted drafts hang off it. Open chat operations stay visible in <code>llm-wiki status</code> until committed, finished, or ended with <code>llm-wiki op abandon --op &lt;id&gt; --reason &lt;text&gt;</code>.</p>
+              </div>
+            </details>
+
+            <details name="protocol-pillars">
+              <summary>
+                <span class="summary-text">Pre-command guard and ~0.15s post-command watch</span>
+                <span class="summary-toggle" aria-hidden="true"></span>
+              </summary>
+              <div class="disclosure-body">
+                <p>A <code>PreToolUse</code> hook runs <code>llm-wiki guard</code> before edits and shell commands. Because static inspection can miss indirect writes, a second hook (<code>llm-wiki guard --after</code>) checks sizes, timestamps, and hashes after every command, taking about 0.15 seconds.</p>
+                <p><strong>Honest limits:</strong> these guards are a fence against mistakes, not a sandbox against hostile code. When the post-command watch spots an unrecorded change, it alerts both you and Claude without overwriting files, because you may have edited them yourself.</p>
+              </div>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-desk reveal-section" id="install" aria-labelledby="install-title">
+      <div class="band-inner">
+        <div class="install-grid">
+          <div class="install-info">
+            <h2 id="install-title">Install in your project</h2>
+            <p class="section-intro">No sudo, no shell startup edits, and no runtime dependencies beyond Python's standard library and bundled PyYAML. The installer previews every file it plans to write before touching your project.</p>
+            <dl class="req-list">
+              <div><dt>OS</dt><dd>Linux or macOS (macOS tests pass; WSL untested; Windows unsupported)</dd></div>
+              <div><dt>Core</dt><dd>git 2.29+, Python 3.10+, Claude Code 2.1.354+ (signed in)</dd></div>
+              <div><dt>Optional web</dt><dd><code>uv tool install 'trafilatura&gt;=2,&lt;3'</code></dd></div>
+              <div><dt>Optional PDF</dt><dd><code>npm install -g @llamaindex/liteparse@2</code> or <code>uv tool install 'liteparse&gt;=2.26,&lt;3'</code></dd></div>
+            </dl>
+          </div>
+
+          <div class="composer">
+            <fieldset class="composer-group">
+              <legend>Install method</legend>
+              <div class="radio-row">
+                <label class="choice-label" for="method-curl">
+                  <input id="method-curl" type="radio" name="install-method" value="curl" checked>
+                  <span><code>curl</code> release installer</span>
+                </label>
+                <label class="choice-label" for="method-clone">
+                  <input id="method-clone" type="radio" name="install-method" value="clone">
+                  <span><code>gh repo clone</code> fallback</span>
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset class="composer-group">
+              <legend>Installer flags</legend>
+              <div class="check-grid">
+                <label class="choice-label" for="flag-vault-only">
+                  <input id="flag-vault-only" type="checkbox" value="--vault-only">
+                  <span><code>--vault-only</code> wiki only</span>
+                </label>
+                <label class="choice-label" for="flag-no-align">
+                  <input id="flag-no-align" type="checkbox" value="--no-align">
+                  <span><code>--no-align</code> skip charter proposal</span>
+                </label>
+                <label class="choice-label" for="flag-dry-run">
+                  <input id="flag-dry-run" type="checkbox" value="--dry-run">
+                  <span><code>--dry-run</code> preview only</span>
+                </label>
+                <label class="choice-label" for="flag-yes">
+                  <input id="flag-yes" type="checkbox" value="--yes">
+                  <span><code>--yes</code> write without prompt</span>
+                </label>
+              </div>
+
+              <div class="dir-row">
+                <label class="choice-label" for="flag-dir">
+                  <input id="flag-dir" type="checkbox">
+                  <span><code>--dir</code> custom folder name</span>
+                </label>
+                <div class="dir-input-wrap">
+                  <label class="dir-text-label" for="install-dir-input">Vault folder name</label>
+                  <input id="install-dir-input" type="text" value="llm-wiki" disabled aria-describedby="install-dir-error" autocomplete="off" spellcheck="false">
+                  <p id="install-dir-error" class="field-error" role="alert" hidden></p>
+                </div>
+              </div>
+            </fieldset>
+
+            <div class="cmd-output-wrap">
+              <div class="cmd-bar">
+                <span class="code-label" id="install-cmd-label">Run inside your project folder</span>
+                <div class="copy-group">
+                  <span id="copy-status" class="copy-status" role="status" aria-live="polite"></span>
+                  <button id="copy-cmd-btn" class="btn btn-primary btn-compact" type="button">Copy command</button>
+                </div>
+              </div>
+              <pre class="cmd-pre" role="region" aria-labelledby="install-cmd-label" tabindex="0"><code id="install-cmd-output">curl -fsSL https://raw.githubusercontent.com/costiash/llm-wiki/main/install.sh | bash</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <hr class="band-rule">
+
+        <div class="skills-section">
+          <div class="section-head">
+            <h3>Session skills across the two boundaries</h3>
+            <p class="section-intro">Project sessions can query and audit without touching pages. Wiki sessions draft, verify, file, and maintain the knowledge base.</p>
+          </div>
+
+          <div class="table-wrap" role="region" aria-label="Comparison of project and wiki session skills" tabindex="0">
+            <table class="data-table skills-table">
+              <thead>
+                <tr>
+                  <th scope="col">Session boundary</th>
+                  <th scope="col">Skill</th>
+                  <th scope="col">What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row" rowspan="3">Project session<br><span class="table-note">Reads <code>wiki/</code>, never writes pages</span></th>
+                  <td><code>/wiki-consult &lt;question&gt;</code></td>
+                  <td>Returns one answer grounded in the pages, checked by a separate session with remarks attached.</td>
+                </tr>
+                <tr>
+                  <td><code>/wiki-audit &lt;question&gt;</code></td>
+                  <td>Splits a wider question into several checked answers, one report tied to code you name, and a standalone HTML page.</td>
+                </tr>
+                <tr>
+                  <td><code>/wiki-queue</code></td>
+                  <td>Lists checked answers waiting to be filed into <code>wiki/derived/</code>, or removes one permanently.</td>
+                </tr>
+                <tr>
+                  <th scope="row" rowspan="5">Wiki session<br><span class="table-note">Run inside <code>llm-wiki/</code></span></th>
+                  <td><code>/wiki-ingest &lt;source&gt;</code></td>
+                  <td>Turns one added source into structured, cross-linked draft pages, validates links, and runs verification.</td>
+                </tr>
+                <tr>
+                  <td><code>/wiki-batch-ingest</code></td>
+                  <td>Processes every waiting source in sequence, each inside an isolated session with retry and lock handling.</td>
+                </tr>
+                <tr>
+                  <td><code>/wiki-query &lt;question&gt;</code></td>
+                  <td>Answers a question directly and unchecked; filing requires a verification pass first.</td>
+                </tr>
+                <tr>
+                  <td><code>/wiki-file-reviewed</code></td>
+                  <td>Reviews queued project answers, re-checks each draft, blocks critical findings, and files approved answers.</td>
+                </tr>
+                <tr>
+                  <td><code>/wiki-lint</code></td>
+                  <td>Detects drift, stale links, or structural issues over time, repairs what is safe, and asks about the rest.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="band-inner footer-inner">
+      <div class="footer-brand">
+        <svg class="brand-mark" width="24" height="15" viewBox="0 0 32 20" aria-hidden="true" focusable="false">
+          <rect x="2" y="4" width="16" height="12" rx="6" fill="none" stroke="currentColor" stroke-width="2.8"/>
+          <rect x="14" y="4" width="16" height="12" rx="6" fill="none" stroke="var(--accent)" stroke-width="2.8"/>
+          <circle cx="16" cy="2.6" r="2.2" fill="var(--care-mark)"/>
+        </svg>
+        <p>llm-wiki v0.1.0, MIT License. Zero runtime dependencies.</p>
+      </div>
+      <nav aria-label="Project links">
+        <ul class="footer-links">
+          <li><a href="https://github.com/costiash/llm-wiki" rel="noopener noreferrer">GitHub</a></li>
+          <li><a href="https://github.com/costiash/llm-wiki/tree/main/docs" rel="noopener noreferrer">Documentation</a></li>
+          <li><a href="https://github.com/costiash/llm-wiki/blob/main/docs/protocol.md" rel="noopener noreferrer">Protocol</a></li>
+          <li><a href="https://github.com/costiash/llm-wiki/blob/main/docs/doubt.md" rel="noopener noreferrer">Doubt measurements</a></li>
+          <li><a href="https://github.com/costiash/llm-wiki/blob/main/CHANGELOG.md" rel="noopener noreferrer">Changelog</a></li>
+          <li><a href="https://github.com/costiash/llm-wiki/blob/main/LICENSE" rel="noopener noreferrer">MIT License</a></li>
+        </ul>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
