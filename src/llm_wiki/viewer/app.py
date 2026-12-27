@@ -165,7 +165,12 @@ JS = r"""
       .replaceAll("&", "&amp;")
       .replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;");
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  }
+
+  function safeHexColor(color) {
+    return /^#[0-9a-fA-F]{6}$/.test(String(color || "")) ? color : "#4a90e2";
   }
 
   function pairKey(a, b) {
@@ -534,12 +539,16 @@ JS = r"""
 
   function readHashSelection(payload) {
     const raw = window.location.hash.replace(/^#/, "");
-    if (raw.startsWith("page/")) {
-      const slug = decodeURIComponent(raw.slice(5));
-      if (payload.pages[slug]) return { kind: "page", id: slug };
-    } else if (raw.startsWith("doc/")) {
-      const id = decodeURIComponent(raw.slice(4));
-      if (payload.docs[id]) return { kind: "doc", id };
+    try {
+      if (raw.startsWith("page/")) {
+        const slug = decodeURIComponent(raw.slice(5));
+        if (Object.hasOwn(payload.pages, slug)) return { kind: "page", id: slug };
+      } else if (raw.startsWith("doc/")) {
+        const id = decodeURIComponent(raw.slice(4));
+        if (Object.hasOwn(payload.docs, id)) return { kind: "doc", id };
+      }
+    } catch {
+      return null;
     }
     return null;
   }
@@ -716,9 +725,16 @@ JS = r"""
       btn.className = "group-chip";
       const on = state.activeGroups.has(label);
       btn.setAttribute("aria-pressed", String(on));
-      const color = escapeHtml(colors.get(label));
-      btn.innerHTML = `<span class="swatch" style="background:${color}" aria-hidden="true"></span>`
-        + `<span>${escapeHtml(label)}</span><span class="file-degree">${count}</span>`;
+      const swatch = document.createElement("span");
+      swatch.className = "swatch";
+      swatch.setAttribute("aria-hidden", "true");
+      swatch.style.backgroundColor = safeHexColor(colors.get(label));
+      const textSpan = document.createElement("span");
+      textSpan.textContent = label;
+      const degSpan = document.createElement("span");
+      degSpan.className = "file-degree";
+      degSpan.textContent = String(count);
+      btn.append(swatch, textSpan, degSpan);
       btn.addEventListener("click", () => {
         if (state.activeGroups.has(label)) {
           if (state.activeGroups.size === 1) return;
@@ -773,10 +789,18 @@ JS = r"""
           btn.setAttribute("aria-current", "page");
         }
         const degree = rec.outgoing.length + rec.backlinks.length;
-        const swatchColor = escapeHtml(rec.color);
-        btn.innerHTML = `<span class="swatch" style="background:${swatchColor}" aria-hidden="true"></span>`
-          + `<span class="file-label" title="${escapeHtml(rec.title)}">${escapeHtml(rec.title)}</span>`
-          + `<span class="file-degree">${degree}</span>`;
+        const swatch = document.createElement("span");
+        swatch.className = "swatch";
+        swatch.setAttribute("aria-hidden", "true");
+        swatch.style.backgroundColor = safeHexColor(rec.color);
+        const labelSpan = document.createElement("span");
+        labelSpan.className = "file-label";
+        labelSpan.title = rec.title;
+        labelSpan.textContent = rec.title;
+        const degSpan = document.createElement("span");
+        degSpan.className = "file-degree";
+        degSpan.textContent = String(degree);
+        btn.append(swatch, labelSpan, degSpan);
         btn.addEventListener("click", () => {
           selectItem("page", rec.slug, { updateHash: true, openReader: true, focusNode: true });
         });

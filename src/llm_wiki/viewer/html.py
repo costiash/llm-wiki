@@ -6,28 +6,32 @@ import html
 
 from llm_wiki.state import Wiki
 
+THEME_JS = """(function () {
+  "use strict";
+  try {
+    var t = localStorage.getItem("llm-wiki-viewer-theme");
+    var allowed = { paper: "light", vellum: "light", midnight: "dark", graphite: "dark" };
+    if (t && Object.prototype.hasOwnProperty.call(allowed, t)) {
+      document.documentElement.dataset.theme = t;
+      document.querySelector('meta[name="color-scheme"]').content = allowed[t];
+    } else if (window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      document.documentElement.dataset.theme = "midnight";
+    } else {
+      document.documentElement.dataset.theme = "paper";
+    }
+  } catch (e) {
+    document.documentElement.dataset.theme = "paper";
+  }
+})();
+"""
+
 _TEMPLATE = """<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
-  <script>
-    try {{
-      var t = localStorage.getItem("llm-wiki-viewer-theme");
-      var allowed = {{ paper: "light", vellum: "light", midnight: "dark", graphite: "dark" }};
-      if (t && allowed[t]) {{
-        document.documentElement.dataset.theme = t;
-        document.querySelector('meta[name="color-scheme"]').content = allowed[t];
-      }} else if (window.matchMedia("(prefers-color-scheme: dark)").matches) {{
-        document.documentElement.dataset.theme = "midnight";
-      }} else {{
-        document.documentElement.dataset.theme = "paper";
-      }}
-    }} catch (e) {{
-      document.documentElement.dataset.theme = "paper";
-    }}
-  </script>
+  <script src="/theme.js"></script>
   <title>{name} | llm-wiki viewer</title>
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>

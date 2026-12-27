@@ -100,7 +100,7 @@ take_place() {
   local owner
   if ! mkdir "$new" 2>/dev/null; then
     owner=$(cat "$new/pid" 2>/dev/null) || true
-    if [ -z "$owner" ] || kill -0 "$owner" 2>/dev/null; then
+    if [ -z "$owner" ] || ! [[ $owner =~ ^[0-9]+$ ]] || kill -0 "$owner" 2>/dev/null; then
       die "another installation is running. If none is, remove $new and try again"
     fi
     put_back # that one was killed
@@ -111,7 +111,7 @@ take_place() {
 
 # Remove that folder. If the old version is in it and nothing took its place, it goes back first.
 put_back() {
-  if [ -e "$new/old" ] && [ ! -e "$target" ]; then mv -- "$new/old" "$target"; fi
+  if [ ! -L "$new" ] && [ -e "$new/old" ] && [ ! -e "$target" ]; then mv -- "$new/old" "$target"; fi
   rm -rf -- "$new"
 }
 

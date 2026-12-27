@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from llm_wiki import clock, custody, keeper, state, tx
@@ -428,7 +428,25 @@ def _new(vault: Vault) -> _Look:
     merged = _merged(history, 0)
     if _unfinished(vault) == _CONFLICT or (merged and _is_git_busy(vault)):
         return replace(look, digest="")  # so that all lines count as new when git is done
-    return replace(look, settled={name: _digest(vault.root / name) if name in marks else _GONE for name in merged})
+    return replace(look, settled={
+        name: _digest(target) if name in marks and (target := _safe_target(vault, name)) is not None else _GONE
+        for name in merged
+    })
+
+
+def _safe_target(vault: Vault, name: str) -> Path | None:
+    if not name or "\0" in name or "\\" in name or name.startswith("/"):
+        return None
+    posix = PurePosixPath(name)
+    if posix.is_absolute() or not posix.parts or ".." in posix.parts:
+        return None
+    target = vault.root.joinpath(*posix.parts)
+    try:
+        if target.is_symlink() or not target.resolve().is_relative_to(vault.root.resolve()):
+            return None
+    except OSError:
+        return None
+    return target
 
 
 def _history(vault: Vault) -> _History:

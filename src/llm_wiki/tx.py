@@ -274,7 +274,7 @@ def _undo(vault: Vault, folder: Path) -> RolledBack | None:
 def _refuse_elsewhere(vault: Vault, entry: _Entry) -> None:
     """Refuse to undo what is in another place. A journal can come with a clone, made up by somebody who means harm."""
     path = _place(vault, entry.path)
-    link = link_on_the_way(vault, path)
+    link = path if path.is_symlink() else link_on_the_way(vault, path)
     if link is None and vault.raw.is_symlink() and path.is_relative_to(vault.raw):
         # Sources are only ever added, so all there is to undo is a file that is just as it was written.
         is_ours = entry.before is None and _hash(state.read_bytes(path)) in {None, entry.after}

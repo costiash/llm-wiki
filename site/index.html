@@ -4,27 +4,24 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
-  <script>
-    try {
-      var saved = localStorage.getItem("color-scheme");
-      if (saved === "light" || saved === "dark") {
-        document.querySelector('meta[name="color-scheme"]').content = saved;
-      }
-    } catch (e) {}
-  </script>
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <script src="theme.js"></script>
   <title>llm-wiki: Verified research wikis for Claude Code</title>
-  <meta name="description" content="A compounding Markdown research wiki in your repository: written by Claude, checked by separate sessions, committed atomically with a hash chain, and readable in Obsidian.">
+  <link rel="canonical" href="https://costiash.github.io/llm-wiki/">
+  <meta name="description" content="A compounding Markdown research wiki in your repository: written by Claude, checked by separate sessions, committed atomically with a hash chain, and explorable in Obsidian or llm-wiki view.">
   <meta property="og:type" content="website">
+  <meta property="og:url" content="https://costiash.github.io/llm-wiki/">
   <meta property="og:title" content="llm-wiki: Verified research wikis for Claude Code">
   <meta property="og:description" content="A research wiki that proves every claim. Atomic commits, independent verification sessions, a SHA-256 custody chain, and zero runtime dependencies.">
-  <meta property="og:image" content="assets/social-preview.png">
+  <meta property="og:image" content="https://costiash.github.io/llm-wiki/assets/social-preview.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
   <meta property="og:image:alt" content="llm-wiki wordmark beside interlocking cobalt verification-chain links over a framed archival folio">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="llm-wiki: Verified research wikis for Claude Code">
   <meta name="twitter:description" content="Compounding Markdown research wikis for Claude Code with independent verification and atomic hash-chained commits.">
-  <meta name="twitter:image" content="assets/social-preview.png">
+  <meta name="twitter:image" content="https://costiash.github.io/llm-wiki/assets/social-preview.png">
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
@@ -85,7 +82,7 @@
         <div class="hero-copy">
           <h1 id="hero-title">A research wiki that proves every claim.</h1>
           <p class="hero-lead">
-            Feed papers, web pages, and notes into a folder of Markdown files inside your repository. Claude drafts structured pages with a link behind every claim; separate Claude sessions check each draft against its source before the tool commits atomically with a hash chain. Open the same folder in Obsidian anytime.
+            Feed papers, web pages, and notes into a folder of Markdown files inside your repository. Claude drafts structured pages with a link behind every claim; separate Claude sessions check each draft against its source before the tool commits atomically with a hash chain. Explore the vault in Obsidian or with the built-in <code>llm-wiki view</code> local web viewer.
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#install">Install in your project</a>
@@ -208,7 +205,7 @@
                 <div class="code-label" id="detail-snippet-label">Structural example</div>
                 <pre role="region" aria-labelledby="detail-snippet-label" tabindex="0"><code id="detail-snippet">raw/
   hayashibara-2004.pdf      # ignored by git; back up separately
-  article-notes.md          # tracked in git if your repo is public
+  article-notes.md          # tracked in git (published if your repo is public)
 wiki/.state/sources.json    # tracks each source id, path, and sha256</code></pre>
               </div>
             </div>
@@ -338,7 +335,7 @@ ok      every page is as the tool wrote it</code></pre>
             <p class="section-intro">A verifier reading closely nearly always finds small remarks. Doubt applies the phi accrual failure detector idea to text: it measures how unlikely this many minor remarks are for a normal draft of the same length.</p>
           </div>
 
-          <form class="lab-controls" id="doubt-form" aria-label="Doubt score inputs" onsubmit="return false;">
+          <form class="lab-controls" id="doubt-form" aria-label="Doubt score inputs">
             <div class="range-field">
               <div class="range-head">
                 <label for="words-input">Draft length (words)</label>
@@ -586,7 +583,7 @@ ok      every page is as the tool wrote it</code></pre>
                 </label>
                 <label class="choice-label" for="method-clone">
                   <input id="method-clone" type="radio" name="install-method" value="clone">
-                  <span><code>gh repo clone</code> fallback</span>
+                  <span><code>git clone</code> local install</span>
                 </label>
               </div>
             </fieldset>

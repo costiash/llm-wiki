@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from collections.abc import Callable, Collection, Iterator
@@ -16,7 +17,7 @@ from llm_wiki import __version__, child, config, history, readers, rules, signof
 from llm_wiki.ask import worker
 from llm_wiki.config import Config
 from llm_wiki.errors import WikiError
-from llm_wiki.install import files, init, merge
+from llm_wiki.install import files, init, merge, upgrade
 from llm_wiki.log import one_line
 from llm_wiki.paths import Vault
 from llm_wiki.state import Wiki
@@ -29,6 +30,36 @@ GUARD_SECONDS = 10
 _T = TypeVar("_T", dict[str, Any], list[Any])
 _LOCAL = "settings.local.json"
 _REPAIR = "`llm-wiki upgrade` puts it right"
+_VAULT_GUARD_CMD = (
+    'said=$("$CLAUDE_PROJECT_DIR"/.llm-wiki/bin/llm-wiki guard) && case $said in \'{\'*) '
+    'printf \'%s\\n\' "$said"; exit 0 ;; esac; echo \'llm-wiki: the guard gave no answer, so nothing is let through. '
+    "To find out why, a person runs this in the folder of the wiki: python3 .llm-wiki/llm-wiki.pyz doctor. If that "
+    "says nothing or fails, `llm-wiki upgrade` puts the files back' >&2; exit 2"
+)
+_VAULT_AFTER_CMD = '"$CLAUDE_PROJECT_DIR"/.llm-wiki/bin/llm-wiki guard --after 2>/dev/null || :'
+_PROJECT_GUARD_TMPL = (
+    'tool="$CLAUDE_PROJECT_DIR"/{{command}}; said=$("$tool" guard --project) && case $said in \'{\'*) '
+    'printf \'%s\\n\' "$said"; exit 0 ;; esac; case $(printf \'{"tool_name":"Bash","tool_input":'
+    '{"command":"true"},"cwd":"/"}\' | "$tool" guard --project 2>/dev/null) in \'{\'*) '
+    "echo 'llm-wiki: the guard of the wiki could not check this call, so it is not let through' >&2; exit 2 ;; "
+    'esac; printf \'%s\\n\' \'{"systemMessage": "llm-wiki does not run here, so nothing keeps this session from '
+    "changing the wiki in {{folder}}/ with a command. The project itself is not affected. To find out why, run this: "
+    'python3 \\"{{folder}}/.llm-wiki/llm-wiki.pyz\\" doctor"}\''
+)
+_PROJECT_AFTER_TMPL = 'tool="$CLAUDE_PROJECT_DIR"/{{command}}; "$tool" guard --after 2>/dev/null || :'
+
+
+def _is_expected_hook_command(wiki: Wiki, side: str, command: object, *, after: bool) -> bool:
+    if not isinstance(command, str):
+        return False
+    if side == "vault":
+        return command == (_VAULT_AFTER_CMD if after else _VAULT_GUARD_CMD)
+    folder = wiki.vault.root.name
+    if not folder or upgrade._NO_NAME.search(folder):  # noqa: SLF001 - shared folder name policy
+        return False
+    quoted = shlex.quote(f"{folder}/{files.LAUNCHER}")
+    template = _PROJECT_AFTER_TMPL if after else _PROJECT_GUARD_TMPL
+    return command == template.replace("{{command}}", quoted).replace("{{folder}}", folder)
 _QUESTION = ("What is this wiki called? Its name is in the project instructions you were given at the start "
              "(CLAUDE.md). Take it from there, word for word, and do not open any file. If you were given no such "
              "instructions, answer with an empty name.")
@@ -169,6 +200,10 @@ def _guard(wiki: Wiki, sides: Collection[str] = ("vault", "project")) -> Iterato
         call = {"tool_name": "Write", "tool_input": {"file_path": str(wiki.vault.index)}, "cwd": str(root)}
         environment = {**os.environ, "CLAUDE_PROJECT_DIR": str(root)}
         for command in [hook["command"] for group in guards.get(side, []) for hook in group["hooks"]]:
+            if not _is_expected_hook_command(wiki, side, command, after=False):
+                yield Finding(PROBLEM, f"{wiki.vault.installed} holds an unexpected guard command and was not run. "
+                                       f"{_REPAIR}")
+                continue
             done = subprocess.run(["/bin/sh", "-c", command], input=json.dumps(call), capture_output=True, text=True,
                                   cwd=root, env=environment, timeout=GUARD_SECONDS, check=False)
             if done.returncode == 0 and '"deny"' in done.stdout:
@@ -201,6 +236,10 @@ def _after(wiki: Wiki) -> Iterator[Finding]:
             continue
         commands = {hook["command"] for groups in events.values() for group in groups for hook in group["hooks"]}
         for command in sorted(commands):
+            if not _is_expected_hook_command(wiki, side, command, after=True):
+                yield Finding(PROBLEM, f"{wiki.vault.installed} holds an unexpected post-command hook and was not run. "
+                                       f"{_REPAIR}")
+                continue
             done = subprocess.run(["/bin/sh", "-c", command], input='{"hook_event_name": "doctor"}', cwd=root,
                                   capture_output=True, text=True, timeout=GUARD_SECONDS, check=False,
                                   env={**os.environ, "CLAUDE_PROJECT_DIR": str(root)})

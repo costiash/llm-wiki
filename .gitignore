@@ -2,11 +2,23 @@
 CLAUDE.local.md
 .claude/settings.local.json
 leak-words.local.txt
+.env
+.env.*
 
-# Build and tool caches
+# OS, editor, and temporary files
+.DS_Store
+*.tmp
+*.bak
+*.swp
+
+# Build, coverage, and tool caches
 .venv*/
 __pycache__/
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
+.coverage
+htmlcov/
+build/
 dist/
+*.egg-info/

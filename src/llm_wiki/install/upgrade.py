@@ -32,7 +32,7 @@ _PROGRAMS = (LAUNCHER, f"{TOOL_FOLDER}/{PROGRAM}")  # nobody edits these, so ano
 _OURS = re.compile(r"\.(?:llm-wiki|claude|obsidian)/.+|CLAUDE\.md|\.gitignore|\.gitattributes")
 _OURS_IN_PROJECT = re.compile(r"\.claude/(?:rules/llm-wiki[\w.-]*|(?:skills|agents)/wiki-.+)")
 # A folder's name goes into permission rules, JSON and the shell, and with these signs the rules would not hold.
-_NO_NAME = re.compile(r"['\"\\*?\[\]\x00-\x1f\x7f]")
+_NO_NAME = re.compile(r"['\"\\*?\[\]{}$;\x00-\x1f\x7f]")
 _NOTHING: dict[str, Any] = {"managed": {}, "project": {}, "merged": {}, "folders": [], "beside": {}, "guidance": []}
 
 

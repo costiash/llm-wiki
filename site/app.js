@@ -176,13 +176,13 @@
       snippet: [
         "raw/",
         "  hayashibara-2004.pdf      # ignored by git; back up separately",
-        "  article-notes.md          # tracked in git if your repo is public",
+        "  article-notes.md          # tracked in git (published if your repo is public)",
         "wiki/.state/sources.json    # tracks each source id, path, and sha256",
       ].join("\n"),
     },
     wiki: {
       title: "wiki/",
-      summary: "Verified Markdown pages, index.md, log.md, and internal state ledgers. Readable in Obsidian and from project sessions.",
+      summary: "Verified Markdown pages, index.md, log.md, and internal state ledgers. Readable in Obsidian, llm-wiki view, and project sessions.",
       writer: "llm-wiki writer via atomic tx.json commits",
       project: "Read only (Edit denied by guard and settings)",
       wiki: "Read only directly; draft changes go through .work/ops/*/staging/",
@@ -597,7 +597,7 @@
       const base = "curl -fsSL https://raw.githubusercontent.com/costiash/llm-wiki/main/install.sh | bash";
       cmdOutput.textContent = flags.length ? `${base} -s -- ${flags.join(" ")}` : base;
     } else {
-      const base = "gh repo clone costiash/llm-wiki ~/llm-wiki-clone && bash ~/llm-wiki-clone/install.sh --from ~/llm-wiki-clone";
+      const base = "git clone https://github.com/costiash/llm-wiki.git ~/llm-wiki-clone && bash ~/llm-wiki-clone/install.sh --from ~/llm-wiki-clone";
       cmdOutput.textContent = flags.length ? `${base} ${flags.join(" ")}` : base;
     }
   }
@@ -618,6 +618,11 @@
     }
     document.body.removeChild(area);
     return ok;
+  }
+
+  const doubtForm = document.getElementById("doubt-form");
+  if (doubtForm) {
+    doubtForm.addEventListener("submit", (event) => event.preventDefault());
   }
 
   if (cmdOutput) {

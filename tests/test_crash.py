@@ -254,7 +254,8 @@ def test_everything_is_on_the_disk_before_the_first_live_file_changes(
     copies = {event for event in events if event.startswith(("sync before-", "sync after-"))}
     assert copies == {"sync before-1", "sync before-7", *(f"sync after-{number}" for number in range(7))}
     assert copies <= set(events[:journal])
-    assert {f"sync {folder}", "sync tx", "sync .tx.json.tmp"} <= set(events[:journal])
+    assert {f"sync {folder}", "sync tx"} <= set(events[:journal])
+    assert any(event.startswith("sync .tx.json.") and event.endswith(".tmp") for event in events[:journal])
     assert events[journal + 1] == f"sync {folder}"
     assert journal + 1 < first
     done = events.index("delete tx.json")

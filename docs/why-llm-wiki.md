@@ -39,7 +39,7 @@ Hand-maintained wikis and Obsidian vaults stay honest when you have the time, th
 | Atomicity on crash | N/A | Index can drift | Manual saves | Write-first `tx.json` transactions: all files or none |
 | Separation of facts and opinions | Mixed in conversation | Mixed in generated answers | Up to the author | One-way `raw/` -> `wiki/` -> `wiki/derived/` |
 | Auditability | Scroll transcripts | Opaque embeddings | Git log (if disciplined) | Hash-chained `.custody/ops.jsonl` + `llm-wiki history` |
-| Lock-in and runtime | Cloud thread history | Vector DB + embeddings stack | Local Markdown | Plain Markdown (Obsidian-ready), Python stdlib only |
+| Lock-in and runtime | Cloud thread history | Vector DB + embeddings stack | Local Markdown | Plain Markdown (Obsidian + `llm-wiki view`), Python stdlib only |
 | Cost profile | Low per prompt, repeats work | Infra + embedding + LLM calls | Human hours | Higher ingest cost upfront, compounding reuse later |
 
 ## Design philosophy
@@ -51,7 +51,7 @@ Six choices explain most of the machinery inside `llm-wiki`:
 3. **Deterministic gates before live writes.** Code checks frontmatter, slug rules, wikilinks, unclosed code blocks, and one-way flow rules before any verifier reads a draft, and again before commit. Claude writes in staging; the tool puts files live.
 4. **Separate source summaries from derived answers.** Filed answers live under `wiki/derived/`. Source pages never link to derived pages, so an inference from an old question never disguises itself as a primary source claim.
 5. **Assume crashes, silence, and human edits.** Long LLM runs fail, hang, or get interrupted. State is written to disk before acting, locks belong to OS processes where possible, and every write is atomic and reversible.
-6. **Stay readable without the tool.** Your vault is ordinary Markdown with YAML frontmatter and `[[wikilinks]]`. Open it in Obsidian, read it in git diffs, or stop using `llm-wiki` altogether while keeping every page and source intact.
+6. **Stay readable without the tool.** Your vault is ordinary Markdown with YAML frontmatter and `[[wikilinks]]`. Open it in Obsidian, explore it with `llm-wiki view`, read it in git diffs, or stop using `llm-wiki` altogether while keeping every page and source intact.
 
 ## Compounding without silent drift
 

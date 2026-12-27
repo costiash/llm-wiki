@@ -300,6 +300,7 @@ class Site:
 @pytest.fixture
 def site(monkeypatch: pytest.MonkeyPatch) -> Iterator[Site]:
     monkeypatch.setenv("no_proxy", "*")
+    monkeypatch.setattr(web, "_ALLOW_PRIVATE", True)
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:

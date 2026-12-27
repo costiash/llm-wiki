@@ -10,7 +10,7 @@ import unicodedata
 import urllib.parse
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, fields
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from llm_wiki import clock, custody, readers, state, tx
 from llm_wiki.errors import RefusedError, WikiError
@@ -97,11 +97,20 @@ def parse(vault: Vault, data: bytes | None) -> list[Source]:
                 str, int, type(None))
             if not isinstance(value, wanted):
                 raise WikiError(f"{vault.sources_ledger} is damaged: {field.name} of {source.id!r} is {value!r}")
+        _check_raw_path(vault, source)
     try:
         dump(sources)
     except UnicodeEncodeError as error:
         raise WikiError(f"{vault.sources_ledger} is damaged: it holds half a letter: {error}") from error
     return sources
+
+
+def _check_raw_path(vault: Vault, source: Source) -> None:
+    raw = source.path
+    posix = PurePosixPath(raw)
+    if ("\0" in raw or "\\" in raw or raw.startswith("/") or posix.is_absolute()
+            or len(posix.parts) < 2 or posix.parts[0] != "raw" or ".." in posix.parts):
+        raise WikiError(f"{vault.sources_ledger} is damaged: path of {source.id!r} must stay under raw/ (got {raw!r})")
 
 
 def dump(sources: Iterable[Source]) -> bytes:

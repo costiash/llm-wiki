@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import html
 import json
+import os
 import re
+import stat
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -17,6 +20,12 @@ from llm_wiki.state import Wiki
 _H1 = re.compile(r"^#\s+(.+?)\s*#*\s*$")
 _SLUG_CLEAN = re.compile(r"[^a-z0-9]+")
 _TOKEN = re.compile(r'(-?)(path|tag|file):(?:/((?:\\.|[^/])*)/|"([^"]*)"|(\S+))')
+_BACKREF = re.compile(r"\\[1-9]")
+_LOOKAROUND = re.compile(r"\(\?[=!<]")
+_MAX_DOC_BYTES = 2_000_000
+_MAX_GROUPS = 32
+_MAX_TOKENS = 16
+_MAX_REGEX_LEN = 120
 _DEFAULT_GRAPH: dict[str, Any] = {
     "search": r"path:/^wiki\// -path:/^wiki\/(index|log)\.md$/",
     "showTags": False,
@@ -63,25 +72,31 @@ _DID_LABELS = {
 
 
 def load_obsidian(vault: Vault) -> dict[str, Any]:
-    """Read .obsidian/graph.json (falling back to graph.default.json), core-plugins.json, and app.json."""
+    """Read .obsidian/graph.json (falling back to graph.default.json) and core-plugins.json safely."""
     obs = vault.root / ".obsidian"
     graph_file = obs / "graph.json"
-    if not graph_file.is_file():
+    if not _is_safe_file(vault.root, graph_file):
         graph_file = obs / "graph.default.json"
-    graph = {**_DEFAULT_GRAPH, **_read_json_dict(graph_file)}
-    plugins = {**_DEFAULT_PLUGINS, **_read_bool_dict(obs / "core-plugins.json")}
-    app = _read_json_dict(obs / "app.json")
+    raw_graph = _read_json_dict(vault.root, graph_file)
+    # Allowlist only known graph settings so arbitrary keys in untrusted JSON never leak.
+    graph = {key: raw_graph.get(key, default) for key, default in _DEFAULT_GRAPH.items()}
+    plugins = {**_DEFAULT_PLUGINS, **_read_bool_dict(vault.root, obs / "core-plugins.json")}
     raw_groups = graph.get("colorGroups")
     groups = _normalize_groups(raw_groups if isinstance(raw_groups, list) else [])
     graph["colorGroups"] = groups
-    source_name = graph_file.name if graph_file.is_file() else "built-in defaults"
-    return {"graph": graph, "plugins": plugins, "app": app, "graph_source": source_name}
+    source_name = graph_file.name if _is_safe_file(vault.root, graph_file) else "built-in defaults"
+    return {"graph": graph, "plugins": plugins, "graph_source": source_name}
 
 
 def fingerprint(vault: Vault) -> str:
     """Return a fast digest of live wiki pages, .obsidian configs, and custody state for live refresh."""
     digest = hashlib.sha256()
     obs_dir = vault.root / ".obsidian"
+    obs_files = (
+        sorted(obs_dir.glob("*.json"))
+        if obs_dir.is_dir() and not obs_dir.is_symlink()
+        else ()
+    )
     watched = [
         vault.charter,
         vault.config,
@@ -90,16 +105,18 @@ def fingerprint(vault: Vault) -> str:
         vault.ops_ledger,
         vault.history_end,
         vault.sources_ledger,
-        *(sorted(obs_dir.glob("*.json")) if obs_dir.is_dir() else ()),
-        *pages.files(vault).values(),
+        *obs_files,
+        *_safe_page_paths(vault).values(),
     ]
     for path in watched:
         try:
-            stat = path.stat()
+            st = path.lstat()
         except OSError:
             continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
         rel = path.relative_to(vault.root).as_posix()
-        digest.update(f"{rel}:{stat.st_mtime_ns}:{stat.st_size}\n".encode())
+        digest.update(f"{rel}:{st.st_mtime_ns}:{st.st_size}\n".encode())
     return digest.hexdigest()[:24]
 
 
@@ -108,7 +125,7 @@ def snapshot(wiki: Wiki) -> dict[str, Any]:
     vault = wiki.vault
     obsidian = load_obsidian(vault)
     graph_cfg = obsidian["graph"]
-    loaded = pages.load_all(vault)
+    loaded = _load_safe_pages(vault)
     kind_headings = {kind.type: kind.heading for kind in schema.build(wiki.config).kinds}
     steps = state.read_results(vault)
     source_by_page = {row.page: row for row in sources.load(vault) if row.page}
@@ -217,7 +234,7 @@ def snapshot(wiki: Wiki) -> dict[str, Any]:
 
 def matches_query(query: str, rel_path: str, tags: Sequence[str] = ()) -> bool:
     """Evaluate a subset of Obsidian's graph search/colorGroup query syntax against a vault path."""
-    tokens = list(_TOKEN.finditer(query.strip()))
+    tokens = list(_TOKEN.finditer(query.strip()))[:_MAX_TOKENS]
     if not tokens:
         return True
     tag_set = {tag.lower().lstrip("#") for tag in tags}
@@ -241,31 +258,136 @@ def _token_matches(field: str, regex_pat: str | None, literal: str, rel_path: st
     return literal.lower() in target.lower()
 
 
-def _safe_search(js_regex: str, text: str) -> bool:
-    pattern = js_regex.replace(r"\/", "/")
+def _strip_char_classes(pattern: str) -> str:
+    """Replace escaped chars and [...] character classes with placeholders for group scanning."""
+    out: list[str] = []
+    index, length, in_class = 0, len(pattern), False
+    while index < length:
+        ch = pattern[index]
+        if ch == "\\":
+            index += 2
+            continue
+        if in_class:
+            in_class = ch != "]"
+        elif ch == "[":
+            in_class = True
+        else:
+            out.append(ch)
+        index += 1
+    return "".join(out)
+
+
+def _has_nested_quantifier(pattern: str) -> bool:
+    """Reject groups containing quantifiers when the group itself is quantified (ReDoS guard)."""
+    clean = _strip_char_classes(pattern)
+    stack: list[bool] = []
+    for index, ch in enumerate(clean):
+        if ch == "(":
+            stack.append(False)
+        elif ch == ")":
+            had_quant = stack.pop() if stack else False
+            nxt = clean[index + 1] if index + 1 < len(clean) else ""
+            if had_quant and nxt in "+*{":
+                return True
+            if stack and (had_quant or nxt in "+*{"):
+                stack[-1] = True
+        elif ch in "+*{" and stack:
+            stack[-1] = True
+    return False
+
+
+@functools.lru_cache(maxsize=256)
+def _compile_safe(pattern: str) -> re.Pattern[str] | None:
+    if (len(pattern) > _MAX_REGEX_LEN or _BACKREF.search(pattern)
+            or _LOOKAROUND.search(pattern) or _has_nested_quantifier(pattern)):
+        return None
     try:
-        return re.search(pattern, text) is not None
+        return re.compile(pattern)
     except re.error:
+        return None
+
+
+def _safe_search(js_regex: str, text: str) -> bool:
+    compiled = _compile_safe(js_regex.replace(r"\/", "/"))
+    return compiled is not None and compiled.search(text) is not None
+
+
+def _is_safe_file(vault_root: Path, path: Path, *, max_bytes: int = _MAX_DOC_BYTES) -> bool:
+    try:
+        rel = path.relative_to(vault_root)
+    except ValueError:
         return False
+    current = vault_root
+    for part in rel.parts:
+        current = current / part
+        if current.is_symlink():
+            return False
+    try:
+        st = path.lstat()
+        resolved = path.resolve()
+        root_resolved = vault_root.resolve()
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and st.st_size <= max_bytes and resolved.is_relative_to(root_resolved)
 
 
-def _read_json_dict(path: Path) -> dict[str, Any]:
-    if not path.is_file():
+def _safe_read_bytes(vault_root: Path, path: Path, *, max_bytes: int = _MAX_DOC_BYTES) -> bytes | None:
+    if not _is_safe_file(vault_root, path, max_bytes=max_bytes):
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+            return None
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            raw = handle.read(max_bytes + 1)
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    return raw if len(raw) <= max_bytes else None
+
+
+def _safe_page_paths(vault: Vault) -> dict[str, Path]:
+    if vault.wiki.is_symlink() or not vault.wiki.is_dir():
+        return {}
+    return {slug: path for slug, path in pages.files(vault).items() if _is_safe_file(vault.root, path)}
+
+
+def _load_safe_pages(vault: Vault) -> dict[str, pages.Page]:
+    loaded: dict[str, pages.Page] = {}
+    for slug, path in _safe_page_paths(vault).items():
+        raw = _safe_read_bytes(vault.root, path)
+        if raw is None:
+            continue
+        loaded[slug] = pages.parse(slug, raw.decode("utf-8", errors="replace"))
+    return loaded
+
+
+def _read_json_dict(vault_root: Path, path: Path) -> dict[str, Any]:
+    raw = _safe_read_bytes(vault_root, path)
+    if raw is None:
         return {}
     try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        loaded = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
         return {}
     return loaded if isinstance(loaded, dict) else {}
 
 
-def _read_bool_dict(path: Path) -> dict[str, bool]:
-    raw = _read_json_dict(path)
+def _read_bool_dict(vault_root: Path, path: Path) -> dict[str, bool]:
+    raw = _read_json_dict(vault_root, path)
     return {key: bool(val) for key, val in raw.items() if isinstance(val, bool)}
 
 
 def _rgb_to_hex(rgb: object) -> str:
-    if isinstance(rgb, int) and 0 <= rgb <= 0xFFFFFF:
+    if type(rgb) is int and 0 <= rgb <= 0xFFFFFF:
         return f"#{rgb:06x}"
     return _FALLBACK_HEX
 
@@ -281,7 +403,7 @@ def _group_label(query: str, index_num: int) -> str:
 
 def _normalize_groups(raw_groups: Sequence[object]) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
-    for idx, entry in enumerate(raw_groups):
+    for idx, entry in enumerate(raw_groups[:_MAX_GROUPS]):
         if not isinstance(entry, dict):
             continue
         query = str(entry.get("query", "")).strip()
@@ -488,10 +610,10 @@ def _read_vault_docs(vault: Vault, known: Mapping[str, pages.Page]) -> dict[str,
     linker = _make_linker(known)
     docs: dict[str, dict[str, str]] = {}
     for key, rel_path, title in _VAULT_DOCS:
-        path = vault.root / rel_path
-        if not path.is_file():
+        raw = _safe_read_bytes(vault.root, vault.root / rel_path)
+        if raw is None:
             continue
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = raw.decode("utf-8", errors="replace")
         docs[key] = {
             "id": key,
             "rel_path": rel_path,

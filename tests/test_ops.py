@@ -611,7 +611,7 @@ def test_staging_that_fails_half_way_leaves_no_draft(wiki: Wiki, monkeypatch: py
 
     def half(path: Path, data: bytes, mode: int = 0o666) -> None:
         real(path, data[: len(data) // 2], mode)
-        if path.name != ".op.json.tmp":
+        if not (path.name.startswith(".op.json.") and path.name.endswith(".tmp")):
             raise OSError(errno.ENOSPC, "No space left on device")
         path.write_bytes(data)
 

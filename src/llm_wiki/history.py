@@ -6,6 +6,7 @@ import itertools
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from llm_wiki import custody, pages, sources, state, tx, verdict
@@ -123,8 +124,13 @@ def _story(wiki: Wiki, about: _About, steps: Sequence[Mapping[str, Any]]) -> Ite
 
 def how_it_is(wiki: Wiki, left: Mapping[str, str | None]) -> Iterator[str]:
     """Yield whether each file is still as the last step left it."""
+    root = wiki.vault.root.resolve()
     for name, after in left.items():
-        data = state.read_bytes(wiki.vault.root / name)
+        target = _inside_vault(wiki.vault.root, root, name)
+        if target is None:
+            yield f"Now: {name} is outside the wiki, so it was not read"
+            continue
+        data = state.read_bytes(target)
         now = None if data is None else state.sha256(data)
         if now == after:
             yield f"Now: {name} is " + ("gone, as the tool left it" if now is None else "as the tool left it")
@@ -134,6 +140,21 @@ def how_it_is(wiki: Wiki, left: Mapping[str, str | None]) -> Iterator[str]:
             yield f"Now: {name} is not here. Git does not keep PDF files and pictures, so a clone has none"
         else:
             yield f"Now: {name} is missing, and the tool did not delete it"
+
+
+def _inside_vault(vault_root: Path, resolved_root: Path, name: str) -> Path | None:
+    if not name or "\0" in name or "\\" in name or name.startswith("/"):
+        return None
+    posix = PurePosixPath(name)
+    if posix.is_absolute() or not posix.parts or ".." in posix.parts:
+        return None
+    target = vault_root.joinpath(*posix.parts)
+    try:
+        if target.is_symlink() or not target.resolve().is_relative_to(resolved_root):
+            return None
+    except OSError:
+        return None
+    return target
 
 
 def _when(done: Mapping[str, Any]) -> str:

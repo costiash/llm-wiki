@@ -5,15 +5,18 @@ from __future__ import annotations
 import codecs
 import contextlib
 import http.client
+import ipaddress
 import json
 import re
+import socket
+import ssl
 import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from email.message import Message
 from pathlib import Path
@@ -26,6 +29,7 @@ MAX_BYTES = 20_000_000  # trafilatura reads no more
 FETCH_SECONDS = 60
 READ_SECONDS = 120
 SHORT_TEXT = 500
+_ALLOW_PRIVATE = False  # tests with local HTTP servers opt in explicitly
 # Otherwise a "© 2019" in the footer becomes the date of the article.
 _SETTINGS = "[DEFAULT]\nEXTENSIVE_DATE_SEARCH = off\n"
 MAX_DEPTH = 200  # the parser below trafilatura drops what is deeper than 256
@@ -78,6 +82,76 @@ class _HttpOnly(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)  # type: ignore[arg-type]
 
 
+def _is_forbidden_ip(raw_ip: str) -> bool:
+    if _ALLOW_PRIVATE:
+        return False
+    addr = ipaddress.ip_address(raw_ip.split("%", maxsplit=1)[0])
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return (addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast
+            or addr.is_reserved or addr.is_unspecified)
+
+
+def _resolve_public(host: str, port: int) -> Sequence[tuple[int, int, int, str, Any]]:
+    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    for info in infos:
+        ip = str(info[4][0])
+        if _is_forbidden_ip(ip):
+            raise UnreadableError(f"{host} points to a local or private network address, which is not allowed")
+    return infos
+
+
+def _connect_pinned(host: str, port: int, timeout: float | None, source_address: Any = None) -> socket.socket:
+    infos = _resolve_public(host, port)
+    last_error: OSError | None = None
+    for family, socktype, proto, _, sockaddr in infos:
+        sock: socket.socket | None = None
+        try:
+            sock = socket.socket(family, socktype, proto)
+            if timeout is not None:
+                sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(sockaddr)
+        except OSError as error:
+            last_error = error
+            if sock is not None:
+                sock.close()
+        else:
+            return sock
+    raise last_error or OSError(f"cannot connect to {host}:{port}")
+
+
+class _SafeHTTPConnection(http.client.HTTPConnection):
+    def connect(self) -> None:
+        self.sock = _connect_pinned(self.host, self.port, self.timeout, getattr(self, "source_address", None))
+
+
+class _SafeHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host: str, port: int | None = None, *, context: ssl.SSLContext | None = None,
+                 **kwargs: Any) -> None:
+        self._tls_context = context or ssl.create_default_context()
+        super().__init__(host, port, context=self._tls_context, **kwargs)
+
+    def connect(self) -> None:
+        raw_sock = _connect_pinned(self.host, self.port, self.timeout, getattr(self, "source_address", None))
+        try:
+            self.sock = self._tls_context.wrap_socket(raw_sock, server_hostname=self.host)
+        except Exception:
+            raw_sock.close()
+            raise
+
+
+class _SafeHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req: urllib.request.Request) -> Any:
+        return self.do_open(_SafeHTTPConnection, req)
+
+
+class _SafeHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req: urllib.request.Request) -> Any:
+        return self.do_open(_SafeHTTPSConnection, req, context=ssl.create_default_context())
+
+
 def _check(url: str) -> None:
     try:
         parts = urllib.parse.urlsplit(url)
@@ -88,6 +162,13 @@ def _check(url: str) -> None:
         raise UnreadableError(f"{url} is not a web address; only http and https work")
     if parts.username or parts.password:
         raise UnreadableError("this address holds a user name or password, and it would be stored in the wiki")
+    if not _ALLOW_PRIVATE:
+        lower = host.rstrip(".").lower()
+        if lower == "localhost" or lower.endswith(".localhost"):
+            raise UnreadableError(f"{host} points to a local or private network address, which is not allowed")
+        with contextlib.suppress(ValueError):
+            if _is_forbidden_ip(host):
+                raise UnreadableError(f"{host} points to a local or private network address, which is not allowed")
 
 
 def clean_url(url: str) -> str:
@@ -114,7 +195,8 @@ def fetch(url: str) -> Fetched:
         "Accept-Encoding": "gzip",
     })
     try:
-        with urllib.request.build_opener(_HttpOnly).open(request, timeout=20) as response:
+        opener = urllib.request.build_opener(_SafeHTTPHandler, _SafeHTTPSHandler, _HttpOnly)
+        with opener.open(request, timeout=20) as response:
             data = _download(response, url)
             return Fetched(_unpack(data, response.headers.get("Content-Encoding", ""), url), response.geturl(),
                            response.headers.get_content_type(), response.headers.get_content_charset())

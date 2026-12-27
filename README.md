@@ -9,7 +9,7 @@ A source-grounded research wiki for your project that Claude writes, an independ
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776ab)
 [![CI](https://github.com/costiash/llm-wiki/actions/workflows/ci.yml/badge.svg)](https://github.com/costiash/llm-wiki/actions/workflows/ci.yml)
 
-It is a command-line tool and a set of skills for [Claude Code](https://claude.com/claude-code). The wiki is a folder of Markdown files that works directly in [Obsidian](https://obsidian.md), or in your browser without installing Obsidian via `llm-wiki view`.
+It is a command-line tool and a set of skills for [Claude Code](https://claude.com/claude-code). The wiki is a folder of Markdown files that works directly in [Obsidian](https://obsidian.md), or in your browser without installing Obsidian via `llm-wiki view`. See the interactive overview at [costiash.github.io/llm-wiki](https://costiash.github.io/llm-wiki/).
 
 > v0.1.0, under the [MIT license](LICENSE). Worked with on Linux; on macOS the automatic tests pass, but nobody has worked with it there yet.
 
@@ -53,10 +53,10 @@ cd /path/to/your-project
 curl -fsSL https://raw.githubusercontent.com/costiash/llm-wiki/main/install.sh | bash
 ```
 
-This needs a public repository with a release. Until there is one, or when installing from a clone (`gh` must be signed in for private repos):
+This installs the latest tagged release (`v0.1.0`). To install from a local clone instead:
 
 ```bash
-gh repo clone costiash/llm-wiki ~/llm-wiki-clone
+git clone https://github.com/costiash/llm-wiki.git ~/llm-wiki-clone
 cd /path/to/your-project
 bash ~/llm-wiki-clone/install.sh --from ~/llm-wiki-clone
 ```

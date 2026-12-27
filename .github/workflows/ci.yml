@@ -15,6 +15,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  leak-check:
+    name: Leak check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Run leak check in isolation from third-party packages
+        env:
+          LEAK_WORDS: ${{ secrets.LEAK_WORDS }}
+        run: |
+          if [ -n "$LEAK_WORDS" ]; then
+            printf '%s\n' "$LEAK_WORDS" >leak-words.local.txt
+            uv run --locked --python 3.13 python scripts/leak_check.py
+          else
+            echo "::warning::There is no secret LEAK_WORDS here, so the leak check looks for paths and addresses only."
+            uv run --locked --python 3.13 python scripts/leak_check.py --without-words
+          fi
+
   gate:
     name: ${{ matrix.os }}, Python ${{ matrix.python }}, shard ${{ matrix.shard }}/4
     runs-on: ${{ matrix.os }}-latest
@@ -22,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A private repository pays ten times as much for a minute of macOS, so there it only runs by hand.
+        # Private forks avoid macOS runner charges by default; public repos and manual runs test both.
         os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || !github.event.repository.private)
           && '["ubuntu", "macos"]' || '["ubuntu"]') }}
         python: ["3.10", "3.13"]
@@ -38,19 +60,10 @@ jobs:
           npm install --global @llamaindex/liteparse@2
           uv tool install 'trafilatura>=2,<3'
           uv tool dir --bin >>"$GITHUB_PATH"
-      - name: Take the private words of the leak check from the secret
-        env:
-          LEAK_WORDS: ${{ secrets.LEAK_WORDS }}
-        run: |
-          if [ -n "$LEAK_WORDS" ]; then
-            printf '%s\n' "$LEAK_WORDS" >leak-words.local.txt
-          else
-            echo "::warning::There is no secret LEAK_WORDS here, so the leak check looks for paths and addresses only."
-            echo "LEAK_OPTIONS=--without-words" >>"$GITHUB_ENV"
-          fi
       - name: Gate
         env:
           GATE_PYTHONS: ${{ matrix.python }}
           GATE_PARTS: 3
           GATE_SHARD: ${{ matrix.shard }}/4
+          LEAK_OPTIONS: --without-words
         run: scripts/gate.sh
