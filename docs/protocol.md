@@ -1,15 +1,23 @@
-# Who does what, who watches whom, and what happens when something breaks
+# How llm-wiki coordinates processes and recovers from crashes
 
-A wiki is worked on by several programs at once: a Claude session that writes drafts, the `llm-wiki` command that checks and commits them, Claude sessions that judge them, and the driver of a batch. Any of them can die, hang or answer late. This page is the agreement between them. The states below are the ones in `src/llm_wiki/protocol.py`; a test compares the two.
+A wiki is touched by several programs at once: a Claude session writing drafts, the `llm-wiki` CLI checking and committing them, independent Claude verifier sessions judging them, and the batch driver. Any of them can crash, hang, or answer late. This document is the agreement between them. The lock and state tables below match `src/llm_wiki/protocol.py` verbatim, and automated tests check that they stay identical.
 
-## The rules
+## TL;DR
 
-1. **Write first, then act.** A state is on the disk before the step it stands for is made. After a crash the next command finds either the state before the step, or the step under way.
-2. **One place decides.** Whether a source is done is decided by one thing only: its page is live, and the ledger names it. Chat texts, exit codes and state files are hints.
-3. **Every wait has an end.** Whoever starts a program watches it, and stops it when it is lost or its time is over.
-4. **Whoever comes next cleans up.** Nothing has to be repaired by hand after a crash. No program of its own does the cleaning.
-5. **No change without a record.** A write says what it does and why, or it is not made. See the chain of custody below.
-6. **Silence is not failure.** A session that was lost gets another try. It never counts as a verdict about a draft or as the fault of a source, unless it happens again and again with the same source.
+- **Six rules govern every operation:** write state before acting, keep one source of truth, bound every wait, clean up on the next command, record every write in the custody chain, and treat silence as retryable rather than a content failure.
+- **No lock server:** three locks (`batch`, `question`, `write`) are OS file locks dropped automatically when their process dies. Only `operation` persists on disk because staged drafts belong to it.
+- **Strict lock order:** a holder of one lock never acquires a lock listed above it, preventing deadlocks.
+- **Adaptive liveness detection:** a phi accrual failure detector (Hayashibara et al., 2004) separates slow Claude sessions from dead ones using measured output intervals plus safety allowances.
+- **Atomic commits with hash-chained custody:** every lasting change writes `tx.json` first and appends a linked line to `.custody/ops.jsonl` in the same transaction.
+
+## The six rules
+
+1. **Write first, then act.** State hits disk before the step it represents runs. After a crash, the next command sees either the state before the step or the step in progress.
+2. **One place decides.** Whether a source is done depends on one fact: its page is live and the ledger names it. Chat transcripts, exit codes, and helper files are hints.
+3. **Every wait has an end.** Whoever spawns a process watches it and stops it when it goes silent for too long or hits its time limit.
+4. **Whoever comes next cleans up.** Nothing waits for manual repair after a crash, and no background daemon exists to clean up.
+5. **No change without a record.** Every write declares what it does and why, or it is refused. See [The chain of custody](#the-chain-of-custody).
+6. **Silence is not failure.** A lost session gets another try. It never counts as a content verdict or as the fault of a source unless it keeps repeating on that same source.
 
 ## Who watches whom
 
@@ -27,39 +35,48 @@ A wiki is worked on by several programs at once: a Claude session that writes dr
 | An install, an upgrade or an uninstall | the next command that writes | - | it is one write, also for the files in the project's `.claude/`, so it is undone like any other. `init` puts the whole wiki in its place first; if it is cut off before the project's side, `doctor` says so and `llm-wiki upgrade` adds it |
 | Taking over an older wiki | `status`, `doctor` or the same `adopt` again | - | the files of the sources come first, each one whole, then the pages and all records in one write. Cut off in between, the same `adopt` goes on: it takes the files that are there already and are the right ones |
 
-## When is a session lost?
+## Liveness: telling a slow session from a lost one
 
-A fixed time limit is wrong in one of two ways: too short for a slow day, or too long for a dead process. So the tool uses a *phi accrual failure detector* (Hayashibara and others, 2004). It learns how far apart the signs of life of a session usually are, and turns the present silence into a number:
+A fixed timeout fails in both directions: too short on a slow day, too long for a dead process. The tool uses a *phi accrual failure detector* (Hayashibara and others, 2004). It learns how far apart a session's signs of life usually arrive and turns the current silence into a suspicion score:
 
-    phi = -log10( the chance that a living session is quiet for so long )
+```text
+phi = -log10( the chance that a living session is quiet for so long )
+```
 
-- **phi 1**: suspicious. `status` and `batch status` show the session as `silent`. Nothing else happens.
-- **phi 8**: lost. The chance to be wrong is one in 100 million, if silences are spread as usual. The session is stopped.
+- **phi 1 (suspicious):** `status` and `batch status` display the session as `silent`. Nothing is killed.
+- **phi 8 (lost):** assuming normal spacing, the chance of a false alarm is 1 in 100 million. The session is stopped.
 
-Measured with real sessions (Claude Code 2.1.358): while one writes, a sign comes every 0.1 seconds, and the longest silence was 5 seconds. While it waits for a command, one comes every 30 seconds. On top of what was learned come fixed allowances, because Claude Code itself notices an answer that stalls after three to five minutes and asks again, and it should get the time for that:
+Measured with real sessions (Claude Code 2.1.358): while writing, output arrives every 0.1 seconds, with a longest silence of 5 seconds. While waiting on a command, output arrives every 30 seconds. Fixed allowances sit on top of what is learned so Claude Code has room for its own three-to-five-minute stall retry:
 
 | State | Always fine | Smallest spread | Silent after about | Lost after about |
 |---|---|---|---|---|
 | starting, working | 200 s | 30 s | 4 minutes | 6 minutes |
 | in a tool | 300 s | 60 s | 6 to 7 minutes | 11 minutes |
 
-If a session says that it waits before it asks Claude again, that time is added. Time in which the watcher itself was held up, or the computer slept, counts for 5 seconds at most.
+When a session reports that it is waiting before retrying Claude, that wait is added. Time spent suspended or while the watcher itself was stalled counts for at most 5 seconds.
 
-There are also hard limits, which hold for a session that is alive but does not finish: `verify_minutes`, `ingest_minutes` and `ask_minutes` in `llm-wiki.yaml`. The last one covers all attempts of one question.
+Hard limits also apply to sessions that stay alive without finishing: `verify_minutes`, `ingest_minutes`, and `ask_minutes` in `llm-wiki.yaml` (`ask_minutes` covers all attempts for one question). A session that has returned its result but fails to exit is stopped after 30 seconds, and its result still counts.
 
-A session that gave its result and does not end is stopped after 30 seconds, and its result counts.
+## Finding orphaned sessions
 
-## How a session is found again
+Every session receives a unique ID before it starts. The batch records that ID first (for an external question, it is the question ID), and every child process inherits it in the `LLM_WIKI_SESSIONS` environment variable. That answers three questions after any crash:
 
-Every session gets an id before it starts. The batch writes the id down first (for a question from outside it is the id of the question), and every program below the session has it in its environment (`LLM_WIKI_SESSIONS`), also when the session itself is gone. So three questions have an answer after any crash:
+- **What still runs?** Every process carrying that ID in `LLM_WIKI_SESSIONS`. It is asked to terminate and killed if it refuses. A human chat resuming an old session does not carry the variable and is left alone.
+- **Whose operation is this?** Operations store the ID of the session that opened them. Cleanup only abandons operations started by its own sessions, never one started by a person (even for the same source).
+- **Was the write done?** Interrupted writes are undone first; only then does the batch check whether the page exists.
 
-- **What still runs?** Every program with this id in that variable. It is asked to end, and killed if it does not. A chat in which somebody looks at an old session does not have it, and stays.
-- **Whose operation is this?** An operation keeps the id of the session that began it. The clean-up abandons only operations of its own sessions, and never one that a person began, not even for the same source.
-- **Was the write done?** An interrupted write is undone first, then the batch looks whether the page is there.
+## Locks and acquisition order
 
-## The keeper of locks
+All locks live in `src/llm_wiki/keeper.py`; no other module calls `fcntl`. Run `llm-wiki locks` to see current holders, start times, and how each lock ends.
 
-Some things only one program may do at a time. `src/llm_wiki/keeper.py` keeps every lock of a wiki, and no other code takes one. `llm-wiki locks` says who holds what, since when, and how that ends.
+```mermaid
+flowchart LR
+    b["1. batch (.work/batch/lock)"] --> q["2. question (.work/asks/id/lock)"]
+    q --> w["3. write (wiki/.state/ledger.lock)"]
+    w --> o["4. operation (wiki/.state/op-lock.json)"]
+```
+
+A process holding a lock may acquire a lock further to the right, never one to the left.
 
 | Lock | What it is for | Who holds it | After a crash | How it ends |
 |---|---|---|---|---|
@@ -68,50 +85,47 @@ Some things only one program may do at a time. `src/llm_wiki/keeper.py` keeps ev
 | write | one program at a time changes files of the wiki, or undoes what was cut off | any command that writes, for a moment | the system drops it with the program | it ends by itself; who has to wait gives up after a minute |
 | operation | one ingest, answer or lint pass at a time has open drafts | nobody: it is a file that names the operation, taken and given back under the lock of a write | it stays, with the drafts | it goes with `llm-wiki op commit`, or `llm-wiki lint finish`. Or a person ends it: `llm-wiki op abandon --op <id> --reason <text>` |
 
-- **There is no server.** The first three locks belong to a program, and the system itself drops them when that program ends, also when it is killed. So none of the three outlives a crash, and nobody has to watch the keeper. Only the lock of an operation stays, because drafts hang on it.
-- **One order.** A program that holds a lock never takes one that stands above it in the table. So two programs cannot wait for each other in a circle.
-- **Every wait has an end.** Who does not get a lock in time says who is in the way, and changes nothing.
-- **A holder shows itself.** It writes its process, its command and the time into the lock, and wipes that when it lets go. That is for people only: whether a lock is held, only the system decides.
+- **No lock server.** The first three locks are held by OS processes and dropped automatically on exit or kill. Only the `operation` lock persists as a file because staged drafts depend on it.
+- **One order.** A program holding a lock never acquires one listed above it in the table, preventing deadlocks.
+- **Bounded waits.** Any caller that cannot acquire a lock in time reports who holds it and changes nothing.
+- **Readable holder cards.** Lock holders write their PID, command, and start time into the lock file and clear it on release. This metadata is for humans only; the OS decides whether the lock is actually held.
 
 ## The chain of custody
 
-Every step that changes the wiki adds one line to `.custody/ops.jsonl`: a new source, an ingest, a filed answer, each repair of a lint pass, a sign-off, an upgrade. The line is written in the same transaction as the change, by the only code that can write. So there is no change without a line, and no line without its change. (`adopt` copies the old sources first, and the line names them. If it is killed before that, no page and no list knows of them, and the next `adopt` goes on.) A write that says nothing about itself is refused; the one exception is an answer that begins to wait in the queue, which is no part of the wiki yet.
+Every lasting wiki change appends one JSON line to `.custody/ops.jsonl`: a new source, an ingest, a filed answer, a lint repair, a sign-off, or an upgrade. The line is written inside the same transaction by the only module allowed to write. No change happens without a line, and no line happens without a change. (`adopt` copies source files first and names them in the line; if interrupted earlier, no page or ledger references them and re-running `adopt` resumes.) Any write without a step description is refused, except writing a newly verified answer into the waiting queue (which is not part of the live wiki yet).
 
-| In the line | What it is for |
+| Field | Purpose |
 |---|---|
-| what was done, when, and the source or the question | where a page comes from |
+| what was done, when, and the source or question | provenance of each page |
 | each verdict, the model that gave it, and every finding | what was known when the page went live |
-| what sent earlier drafts back | how it got there |
-| `accepted` or `decided` | that a person said yes |
-| `files`: every changed file with its hash before and after | that nobody else changed a page between two steps. If the hash before is not the one that the last step left, somebody did |
-| `prev`: the hash of the line before | that no line is missing or was changed. `wiki/.state/history.json` holds the hash of the last one, which no other line follows. If they do not fit, the next step shows it for good |
+| what sent earlier drafts back | history of failed rounds |
+| `accepted` or `decided` | record of human sign-off or partial acceptance |
+| `files`: each changed file with hashes before and after | detects out-of-band edits between two steps |
+| `prev`: hash of the preceding line | detects missing or altered lines; `wiki/.state/history.json` pins the final hash |
 
-`llm-wiki history` reads it, for one page, one source, one step or the last ones. `llm-wiki doctor` names every gap. A gap is nothing to repair, as nobody can bring back what is missing, but a person should know. Where git brought the work of two people together, the chain goes on from an earlier line; that is named too, and is no damage.
+`llm-wiki history` reads the chain for a page, source, operation ID, or recent steps. `llm-wiki doctor` reports every gap. Gaps cannot be fabricated back, though merged git histories where the chain branches from an earlier line are flagged distinctly as normal merges rather than damage.
 
-The folder is closed for sessions of the project, like `raw/`: it holds what sessions found in drafts, and quotes from the sources. Git keeps it, so the tool takes out where on a computer the wiki is.
+`.custody/` is blocked for project sessions (like `raw/`) because it stores verifier findings and source quotes. Git tracks it, so local machine paths are stripped before writing. Verifier model names come from what the session reports; in interactive chats the tool cannot verify the author model, while batches record the configured model. The chain catches accidents and drift, not an attacker rewriting the entire ledger from scratch.
 
-The model of a verifier is the one that its session named. In a chat the tool cannot know which model wrote the drafts, and in a batch it knows the name in the settings. All this finds mistakes. Somebody who writes all lines anew can make a chain that holds.
+### Post-command watch (`llm-wiki guard --after`)
 
-### The look after each command
+Because the pre-command guard reads shell commands statically, it can miss side effects. After every command (including failed ones), a second hook checks managed files against per-session stat caches in `wiki/.state/seen/` (local only, gitignored). When sizes and timestamps match the previous command in that session, only the custody chain itself is checked. When they differ, the chain defines the expected hashes (falling back to page, source, and managed-file ledgers for pre-chain files). For wikis older than their chain, `index.md`, `log.md`, and those ledgers rely on size and timestamp until rewritten by the tool.
 
-The guard reads a command before it runs, and can be wrong about it. So after each one, also one that failed, a second hook looks what is there. For each session, and each agent in it, it keeps the size and times of the files that only the tool writes, in `wiki/.state/seen/`, which is about this computer only and not in git. Where they are the same as after the last command of this session, only the chain itself is read. Where they differ, one rule holds: the chain, as it is now, says which files there have to be and with which hash. Files from before there was a chain go by the lists of pages, sources and managed files. The index, the log and those lists are in no list, so in a wiki that is older than its chain only their size and time count until the tool writes them again.
+- **Tool writes stay quiet.** Moving files and chain together via git (checkout, pull, reset) is reported once in one sentence, and expected files are compared against the target step. During a git merge or rebase touching the wiki, checking pauses until conflicts are resolved and committed; `.custody/ops.jsonl` must keep lines from both sides sequentially, and `wiki/.state/history.json` must hold the tip of one side. Files edited on both sides (such as index, log, and ledgers) are noted calmly and accepted. Deleted session notes (for example after `git clean`) trigger a full comparison against the chain.
+- **No blame assignment.** The watch cannot distinguish whether a change came from the command, a human editor, or another process, and says so.
+- **Bounded latency.** If a write is active or reading exceeds 3 seconds, remaining files defer to the next command. Commands canceled with Esc are caught by the next command. Interrupted writes pause comparisons until recovered.
+- **Skipped in tool-started sessions.** Batch authors can only run `llm-wiki` and have no human watching them; concurrent human edits show up in `llm-wiki status`.
+- **Fresh start conditions.** Watching resets for a new session, after 2 days idle, or if session notes are deleted. Prior changes surface in `llm-wiki status` and `llm-wiki doctor`.
+- **Background commands** are checked when launched; later side effects show up after the next command.
+- **Slow disks:** if scanning `raw/` takes over 2 seconds, `raw/` is skipped for that session (announced once).
+- **Branch-only hand edits** are reported once when switching onto that branch (and can reappear after a reset or stash on the same branch). A manual edit on one side of a merge can appear as a hand edit; changes to conflicted files during an active merge pass as part of that merge.
+- **Unwritable `wiki/.state/seen/`** (such as a full disk) disables watching for new sessions. `llm-wiki doctor` warns if the directory is a symlink or owned by another user.
+- **Pre-chain checkouts** look like a deleted chain and are reported as such.
+- **Not watched:** drafts and `.work/`, `wiki/.state/queue/`, the operation lock, user-editable files (`CHARTER.md`, `guidance/`, `llm-wiki.yaml`), user files in `raw/` and the wiki's `.claude/`, non-Markdown files in `wiki/`, and the project's `.claude/` (checked by `llm-wiki doctor`).
 
-So nobody hears about what the tool did. If git moved files and chain together to another step, that is said in one sentence, and the files that this step wants to be different are compared with it. While git is in the middle of a merge or a rebase that touches the wiki, that is said once, and nothing is compared until it is solved and committed. In `.custody/ops.jsonl` all lines of both sides have to stay, one side after the other, and in `wiki/.state/history.json` the end of one of them. What is in a file that both sides changed, such as the index, the log and the lists, may be in neither chain. Such files are named in one sentence, without an alarm, and what is in them then counts as right. If a command deleted the notes of its session, as `git clean` does, that is said, and everything is compared.
+## Handling Claude outages and failures
 
-- **It cannot tell who did it**: the command, a person with an editor, or another program at the same time. It says so.
-- **It can be late.** While a write is under way, or if there is too much to read in 3 seconds, what is left waits for the look after the next command. A command that is stopped with Esc has no look; the next one finds it. If a write was cut off, that is said once, and nothing is compared until it is undone.
-- **Not in sessions that the tool starts**, such as the author in a batch: nobody would hear it, and those can only run `llm-wiki` anyway. What a person changes meanwhile is in `llm-wiki status`.
-- **It begins anew** with a new session, after two days without a command, and if somebody deletes the notes between two commands. What was changed before that is in `llm-wiki status` and `llm-wiki doctor`.
-- **A command in the background** has its look when it starts. What it does later is found after the next command.
-- **A slow disk**: if the names in `raw/` take more than 2 seconds, `raw/` is not watched in that session. That is said once.
-- **What a person changed on one branch only** is said once in a session when git switches to that branch. After a reset or a stash on the same branch it can be said again. If a person had changed a page by hand on one side of a merge, the merge can look like such a change. And if both sides had changed a file, all that happens to it from the start of the merge to its end passes as a part of it.
-- **If nothing can be written in `wiki/.state/seen/`**, as on a full disk, a new session has no look and nobody hears it. `llm-wiki doctor` says it if the folder is a link or belongs to somebody else.
-- **An older checkout**, from before the wiki had a chain, looks as if the chain was deleted, and is said to be.
-- **Not looked at**: drafts and everything else in `.work/`, the queue in `wiki/.state/queue/`, the lock of an operation, `CHARTER.md`, `guidance/` and `llm-wiki.yaml`, which people change by hand, files of people in `raw/` and in the wiki's `.claude/`, files in `wiki/` that are no Markdown, and the project's own `.claude/`, which `llm-wiki doctor` checks.
-
-## When Claude cannot be reached
-
-What kind of trouble it was is decided in one place, also when a verifier had it, and only from what Claude Code itself says. The text of a source never decides it.
+Failure classification happens in one place (including for verifiers) using only what Claude Code itself reports, never source text.
 
 | What happened | What the batch does |
 |---|---|
@@ -123,25 +137,21 @@ What kind of trouble it was is decided in one place, also when a verifier had it
 | The source is too long for Claude, three failed rounds, time over, no page | the source counts as failed, the batch goes on. After two failures a person has to ask for another try |
 | Three failed rounds, and the last was about neutrality | the source counts as failed, and the batch pauses |
 
-## How an answer gets out
+## How an external answer gets out
 
-A question from outside the wiki is answered by a worker of its own. What its author session says is a draft, and stays one until all of this holds:
+Questions from outside the wiki run inside a dedicated worker. An author draft stays hidden until all three conditions hold:
 
-1. The page it would become passes every check that a filed page passes, and names the cited pages that are out of date.
-2. A second session, started for this draft alone, ended in good order and gave a verdict in the right form, with no critical finding under any of coverage, staleness, citations and contradictions, and not unusually many minor ones ([how many that is](doubt.md)).
-3. No cited page has changed since before the author began. If one has, the attempt is void and does not count; after three of those the answer is `busy`.
+1. The page it would become passes every form, link, and schema check required of filed pages, and names any cited pages that are stale.
+2. A fresh verifier session exits cleanly with a valid verdict containing zero critical findings (across coverage, staleness, citations, and contradictions) and an acceptable count of minor remarks (see [doubt.md](doubt.md)).
+3. No cited page changed after the author started. If one did, the attempt is void and not counted; after three voids, the question returns `busy`.
 
-The verifier gets everything that is kept: the text, and the summary, the topic and the tags that the wiki's lists show. A finding is critical if somebody who only has the answer would believe or do something that the pages do not support; one is enough to send the draft back. Minor findings go out with the answer, as `remarks`: nobody has checked them, and they are not filed. If there are unusually many, the author gets the draft back too, but only as long as there is a try left. Small things alone never leave anybody without an answer: if the author breaks or the time runs out, the draft from before goes out with its remarks. If a verifier finds something critical in a later draft that answers the question it does not, because the same sentence can stand in the old one.
+The verifier inspects everything kept: body text, index summary, topic, and tags. A finding is critical if someone reading only the answer would believe or do something unsupported by the pages; one critical finding sends the draft back. Minor findings ship with the answer as `remarks` (unchecked and not filed). Unusually many minor findings also trigger a retry while attempts remain, though minor remarks alone never leave the caller without an answer: if a later author attempt breaks or times out, the earlier draft goes out with its remarks (unless a verifier found a critical issue in a newer draft answering the question, since the same flaw could live in the older draft).
 
-A verdict that says "not clean" without saying why counts as critical, even if the rest of it cannot be read; another verifier is asked only when one gave no verdict at all.
+A verdict reporting "not clean" without a reason counts as critical even if the rest is unreadable; another verifier is summoned only when one yields no verdict at all. Saying "the wiki has nothing about it" is also a claim and goes through the same verifier, where even a minor finding sends it back.
 
-"The wiki has nothing about it" is a claim too, so the second session checks it like an answer. Here every finding sends it back, also a minor one.
+Nothing written by a session escapes on refusal: callers receive fixed strings only, while rejected drafts, findings, and logs stay available to humans via `ask show <id> --attempts` and the question's `worker.log`.
 
-Nothing that a session wrote gets out in another way. With "no answer" the one who asked gets fixed sentences only; the drafts, the findings and what a broken session said are for a person (`ask show <id> --attempts`, and `worker.log` of the question).
-
-Then the answer gets a receipt with the hashes of the question, the answer with its remarks, and every cited page. `ask wait`, `ask show`, `queue show` and `op begin file` read an answer only together with its receipt, and refuse one that does not fit. Filing takes the text from the queue; nobody types it again.
-
-The reasons for "no answer" are:
+Accepted answers receive a receipt hashing the question, the answer with its remarks, and every cited page. `ask wait`, `ask show`, `queue show`, and `op begin file` verify the receipt before reading and refuse mismatches. Filing copies the verified text straight from the queue.
 
 | Reason | What it means |
 |---|---|
@@ -152,9 +162,22 @@ The reasons for "no answer" are:
 | `busy` | somebody works on the wiki right now, or changed the cited pages again and again |
 | `infra` | Claude could not be reached, or the worker died; this says nothing about the wiki |
 
-## The states
+## State machines
+
+Every state table below matches `src/llm_wiki/protocol.py` verbatim.
 
 ### A write
+
+```mermaid
+stateDiagram-v2
+    [*] --> preparing
+    preparing --> moving
+    preparing --> undone
+    moving --> done
+    moving --> undone
+    done --> [*]
+    undone --> [*]
+```
 
 | State | What it means | What can follow | After a crash |
 |---|---|---|---|
@@ -165,6 +188,22 @@ The reasons for "no answer" are:
 
 ### An operation
 
+```mermaid
+stateDiagram-v2
+    [*] --> open
+    open --> checked
+    checked --> open
+    checked --> passed
+    passed --> open
+    open --> committed
+    passed --> committed
+    open --> abandoned
+    checked --> abandoned
+    passed --> abandoned
+    committed --> [*]
+    abandoned --> [*]
+```
+
 | State | What it means | What can follow | After a crash |
 |---|---|---|---|
 | open | the lock names it; drafts are being written | checked, committed, abandoned | it stays open with its drafts; a person ends it with `op abandon`, a batch does so itself |
@@ -174,6 +213,27 @@ The reasons for "no answer" are:
 | abandoned | no page changed; the drafts stay until the next operation begins | (end) | nothing: it had ended |
 
 ### A Claude session
+
+```mermaid
+stateDiagram-v2
+    [*] --> starting
+    starting --> working
+    starting --> in_a_tool: "in a tool"
+    starting --> silent
+    working --> in_a_tool: "in a tool"
+    in_a_tool --> working
+    working --> silent
+    in_a_tool --> silent
+    silent --> starting
+    silent --> working
+    silent --> in_a_tool: "in a tool"
+    starting --> ended
+    working --> ended
+    in_a_tool --> ended
+    silent --> ended
+    state "Terminal states: answered, troubled, lost, too late, stopped" as ended
+    ended --> [*]
+```
 
 | State | What it means | What can follow | After a crash |
 |---|---|---|---|
@@ -189,6 +249,24 @@ The reasons for "no answer" are:
 
 ### A source in a batch
 
+```mermaid
+stateDiagram-v2
+    [*] --> waiting
+    waiting --> running
+    waiting --> written
+    waiting --> given_back: "given back"
+    running --> written
+    running --> failed
+    running --> retrying
+    running --> given_back: "given back"
+    retrying --> running
+    retrying --> written
+    retrying --> given_back: "given back"
+    written --> [*]
+    failed --> [*]
+    given_back --> [*]
+```
+
 | State | What it means | What can follow | After a crash |
 |---|---|---|---|
 | waiting | its turn has not come | running, written, given back | the next batch takes it |
@@ -200,6 +278,19 @@ The reasons for "no answer" are:
 
 ### A batch
 
+```mermaid
+stateDiagram-v2
+    [*] --> running
+    running --> finished
+    running --> paused
+    running --> stopped
+    running --> cut_off: "cut off"
+    finished --> [*]
+    paused --> [*]
+    stopped --> [*]
+    cut_off --> [*]
+```
+
 | State | What it means | What can follow | After a crash |
 |---|---|---|---|
 | running | its driver holds the lock of the batch, and the system drops that lock when the driver ends | finished, paused, stopped, cut off | the next `batch run` cleans up, writes the log entry of this one, and goes on with what is left |
@@ -209,6 +300,23 @@ The reasons for "no answer" are:
 | cut off | its driver died; the next one wrote this down | (end) | nothing: it had ended |
 
 ### A question
+
+```mermaid
+stateDiagram-v2
+    [*] --> begun
+    begun --> writing
+    begun --> refused
+    writing --> checking
+    writing --> refused
+    checking --> judging
+    checking --> writing
+    checking --> refused
+    judging --> writing
+    judging --> answered
+    judging --> refused
+    answered --> [*]
+    refused --> [*]
+```
 
 | State | What it means | What can follow | After a crash |
 |---|---|---|---|

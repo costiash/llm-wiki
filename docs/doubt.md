@@ -1,26 +1,52 @@
 # How many small remarks are still normal
 
-Every answer for the project is checked by a second session before it gets out. A session that reads closely nearly always finds something small. So the question is not whether it found something, but whether that is still normal. This page says how the tool decides that, and what was measured to get there.
+Every answer for the project is checked by an independent verifier session before it leaves the wiki. A close reader almost always spots something minor, so "zero remarks" is an unworkable bar. Instead, the tool asks whether the count of minor remarks is unusually high for the answer's length.
 
-## The rule
+This page explains the doubt score implemented in `src/llm_wiki/ask/doubt.py`, how the gate decides when to retry, and the December 2026 measurements behind the defaults.
 
-1. **One critical remark sends the answer back.** Critical is what would make somebody who only has the answer believe or do something that the pages do not support.
-2. **Minor remarks go out with the answer.** Whoever asked sees them, and is told that nobody has checked them.
-3. **If there are unusually many minor ones, the author tries again.** "Unusually many" is a number, called doubt. From 1 on, the draft goes back.
-4. **Small things alone never cost anybody the answer.** If the author breaks or the time runs out, the draft from before goes out with its remarks. Only if a verifier finds something critical in a later draft that answers the question it does not, because the same sentence can stand in the old one.
+## TL;DR
 
-## Doubt
+1. **One critical remark sends the draft back.** Critical means a reader who only sees the answer would believe or do something the pages do not support.
+2. **Minor remarks ship with the answer.** The caller sees them labeled as unchecked.
+3. **Doubt >= 1.0 triggers a retry while tries remain.** Doubt measures how unlikely so many minor remarks are under a Poisson baseline.
+4. **Minor remarks alone never block an answer permanently.** If a later author attempt breaks or times out, the earlier draft goes out with its remarks (unless a verifier later found a critical issue in a newer draft answering the question, since the same flaw could appear in the older one).
 
-The idea is that of the phi accrual failure detector (Hayashibara and others, 2004), which this tool also uses to tell a slow session from a dead one. That detector does not ask "how long was it quiet", but "how unlikely is it that a living session is quiet for so long". Here it is the same with text:
+## Decision gate
 
-| Failure detector | Answer |
+```mermaid
+flowchart TD
+    draft["Author draft passes code checks"] --> verify["Independent verifier session"]
+    verify --> crit{"Any critical finding?"}
+    crit -->|"yes"| retry1["Send draft back to author"]
+    crit -->|"no"| calc["Compute Poisson doubt from minor remark count and word count"]
+    calc --> gate{"doubt >= 1.0 and tries left?"}
+    gate -->|"yes"| retry2["Send draft back to author (minor remarks too high)"]
+    gate -->|"no"| out["Accept answer, write receipt, ship minor remarks as unchecked"]
+    retry1 -->|"tries left"| draft
+    retry1 -->|"3 drafts failed"| refuse["Refuse with not_verified"]
+    retry2 -->|"later try breaks or times out"| out
+```
+
+## Formula and calibration
+
+The score borrows from the phi accrual failure detector (Hayashibara and others, 2004), which `llm-wiki` also uses to separate slow Claude sessions from dead ones:
+
+| Failure detector | Answer verification |
 |---|---|
 | signs of life | sentences without a remark |
 | a silence | minor remarks |
-| how often signs usually come | how many remarks a usual answer gets for each word |
-| phi = -log10 of the chance that a living session is quiet for so long | doubt = -log10 of the chance that a usual answer of this length gets so many minor remarks, or more |
+| normal arrival rate | typical minor remarks per word |
+| `phi = -log10(P(silence >= observed))` | `doubt = -log10(P(minor remarks >= observed))` |
 
-The chance comes from a Poisson distribution. A usual first draft gets 4 minor remarks for every 1,000 words, and an answer below 250 words counts as one of 250. With that, doubt reaches 1 at:
+Using a Poisson distribution:
+
+```text
+expected = usual(seen) * max(words, 250)
+chance   = sum over n >= remarks of e^(-expected) * expected^n / n!
+doubt    = floor(100 * clamp(-log10(chance), 0, 99)) / 100
+```
+
+Doubt is rounded down to two decimal places so the displayed value and the threshold check always agree. A typical first draft gets **4 minor remarks per 1,000 words** (`USUAL = 4 / 1000`), and answers shorter than 250 words are floored at 250 words (`_SHORTEST = 250`). With that baseline, `doubt` reaches `1.0` at:
 
 | Words | Minor remarks |
 |---|---|
@@ -29,13 +55,13 @@ The chance comes from a Poisson distribution. A usual first draft gets 4 minor r
 | 1,000 | 8 |
 | 1,500 | 10 |
 
-A wiki also learns from its own answers of the last 30 days: from the first draft of each question, because a repaired one gets fewer remarks. What was measured weighs as much as 10,000 words of its own. What counts as usual can at most halve or double, or a wiki whose answers get worse and worse would find that normal. These three numbers (30 days, 10,000 words, twice) were chosen, not measured.
+Each wiki adapts from the **first draft** of its own answers over the past **30 days** (repaired drafts get fewer remarks, so they are excluded). The measured prior carries the weight of **10,000 words** (`_WORTH = 10_000`). The learned rate is clamped between half and twice the prior (`_AT_MOST = 2.0`) so a degrading wiki cannot redefine poor answers as normal. Those three numbers (30 days, 10,000 words, 2x bound) were chosen as engineering defaults, not measured.
 
-`ask wait` and `ask show` give `remarks` and `doubt` with each answer. The functions are in `src/llm_wiki/ask/doubt.py`.
+`ask wait` and `ask show` include `remarks` and `doubt` with every answer.
 
-## What was measured
+## December 2026 measurements
 
-In December 2026, with the pages of one large wiki, Opus as the author and Sonnet as the verifier: 24 questions (8 that one or two pages answer, 8 that join a few pages, 8 wide ones), each answered by the real author. Every check below is a session of its own that did not know of the others.
+Measured in December 2026 on one large wiki, with Opus as the author and Sonnet as the verifier: 24 questions (8 answered by one or two pages, 8 combining a few pages, 8 wide questions), each drafted by the real author. Every check below ran in its own fresh session without seeing the others.
 
 | Drafts | Checks | Without any remark | With a critical one | Minor remarks per check | Doubt 1 or more |
 |---|---|---|---|---|---|
@@ -46,27 +72,29 @@ In December 2026, with the pages of one large wiki, Opus as the author and Sonne
 | 12 with 2 to 5 planted slips | 24 | 0 | 8 | 4.6 | 4 |
 | 12 with 6 to 15 planted slips | 24 | 0 | 18 | 5.9 | 6 |
 
-The second row was measured last: until then, two texts that the verifier reads weighed an unnamed gap differently. Where nothing else is said, the numbers on this page are from the first text.
+The second row was measured last: until then, two texts read by the verifier weighed an unnamed gap differently. Unless noted otherwise, the numbers below come from the first text.
 
-Six other sessions compared all 380 remarks from the first row with the pages, without knowing how heavy the verifiers had found them.
+Six separate sessions compared all 380 remarks from the first row against the pages without seeing the original severities.
 
-**What repeats, and can be counted on:**
+### What held up
 
-- **"No remark" is no useful bar.** Only 9 of 96 checks had none. A repair helps, but not enough: 37 of 44 checks of repaired drafts still had a remark. It takes away about a third of the small ones and makes the answer 15 % longer, which gives the next verifier more to remark on.
-- **The remarks are right.** 376 of 380 were. But only 39 were about something that really misleads.
-- **When a verifier says "critical", that is right.** 17 of 19 critical remarks were about something that misleads. All 24 planted mistakes were found and called critical, by each of four verifiers. The other way round it holds less well; see below.
-- **The number of minor remarks grows with the length** of the answer: the correlation is 0.8 over all of them, mostly because questions that one or two pages answer get short answers, and 0.3 to 0.4 among questions of one kind. For first drafts it is steadier than chance would make it. That is what makes it something to measure.
-- **It is no reliable alarm for serious mistakes.** Answers with a planted mistake got no more minor remarks than the others. First drafts with something misleading of their own did get more (5.6 against 2.8 per check), in good part because they are longer, but only 1 of those 32 checks reached doubt 1. With the clearer text it was 4 of 16, against none of the 32 checks of the other drafts, and in none of the 4 was a critical remark: there, doubt alone sent the draft back. They come from two drafts only, so this proves little. So doubt never stands in for the weight of a remark; it only tells a careless answer from a usual one.
+- **"No remark" is not a useful bar.** Only 9 of 96 checks had none. Repair helps, yet 37 of 44 checks of repaired drafts still carried a remark. A repair removes about a third of minor remarks and makes the answer 15 % longer, giving the next verifier more text to inspect.
+- **The remarks are accurate.** 376 of 380 were valid, though only 39 pointed to something genuinely misleading.
+- **Critical verdicts are reliable.** 17 of 19 critical remarks were genuinely misleading. All 24 planted mistakes were caught and marked critical by all four verifiers. (The converse is weaker; see below.)
+- **Minor remarks scale with length.** Correlation is 0.8 across all drafts (largely because narrow questions produce short answers) and 0.3 to 0.4 within a single question category. First-draft counts are steadier than pure chance, which makes them measurable.
+- **Doubt is not a detector for serious errors.** Drafts with a planted mistake received no more minor remarks than clean ones. First drafts with a real misleading claim received more (5.6 against 2.8 per check), largely because they were longer, yet only 1 of those 32 checks hit doubt 1. With the clearer verifier text it was 4 of 16, against 0 of 32 for the other drafts, and none of those 4 had a critical remark: doubt alone triggered the retry. Those 4 checks came from two drafts only, so treat them as suggestive rather than conclusive. Doubt never replaces severity; it only flags a sloppy draft.
 
-**Why 1:** of the 144 checks of first drafts, with both texts, 8 reached it, which is 1 in 18; of the 140 checks of repaired ones and of those with a planted mistake, 1 did. Of those with slips, 10 of 48 did. At 2 it would have been none and 1: too late to be of use. For a try more, that is a fair price.
+### Why threshold 1.0
 
-## What it cannot do
+Across all 144 checks of first drafts (both verifier texts), 8 reached doubt 1.0 (1 in 18). Across the 140 checks of repaired drafts and planted-mistake drafts, 1 did. Across the 48 checks with planted slips, 10 did. At threshold 2.0 those counts would drop to 0 and 1, too late to matter. One extra retry for 1 in 18 first drafts is a fair trade.
 
-- **A verifier often weighs a mistake too lightly.** Of the 39 remarks about something that misleads, 22 were called minor. Of the 32 checks of first drafts with something misleading of their own, only 17 had a critical remark; doubt sent back one more. That is the best reason why the remarks go out with the answer: read them.
-- One verifier names about 60 % of what four of them name together, and about 80 % of what misleads. "Checked" does not mean that nothing is left.
-- Doubt sees only a part of carelessness. A verifier rarely names more than ten things, however many there are. Most of the careless answers went back because of a critical remark, not because of doubt.
-- The planted mistakes were easier to find than those that happen by themselves, as the numbers above show. It was one wiki, one pair of models and one day. With another verifier the usual number is another one; that is what the learning is for.
+## Known limits
+
+- **Verifiers under-call severity.** Of the 39 remarks about something genuinely misleading, 22 were labeled minor. Of the 32 checks on first drafts containing a real misleading claim, only 17 raised a critical remark; doubt caught one more. Always read the remarks shipped with an answer.
+- **Single-verifier recall is partial.** One verifier surfaces about 60 % of what four verifiers find together, and about 80 % of misleading issues. "Checked" does not mean error-free.
+- **Doubt saturates.** Verifiers rarely list more than ten items no matter how messy a draft is. Most poor answers are rejected by a critical remark, not by doubt.
+- **Single-wiki sample.** Planted mistakes were easier to catch than organic ones. Measurements come from one wiki, one model pair, and one day. Different verifiers have different baselines, which is why per-wiki learning exists.
 
 ## Measuring again
 
-`scripts/measure_remarks.py` does the steps with the real author and the real verifier: `setup`, `draft`, `check`, `repair`, `plant`. Do it again when the text of the verifier (`ask-verifier`) or its model changes, and correct `USUAL` in `doubt.py`. It takes a few hundred sessions of your plan.
+`scripts/measure_remarks.py` runs the measurement pipeline against the real author and verifier: `setup`, `draft`, `check`, `repair`, `plant`. Re-run it when changing the `ask-verifier` prompt or verifier model, then update `USUAL` in `src/llm_wiki/ask/doubt.py`. A full run takes a few hundred sessions on your Claude plan.
