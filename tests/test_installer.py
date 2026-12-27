@@ -275,8 +275,12 @@ def test_only_one_installation_at_a_time(project: Path, clone: Path) -> None:
 
 
 def test_other_shells_and_other_places(project: Path, clone: Path) -> None:
-    done = subprocess.run(["sh", SCRIPT, "--dry-run"], cwd=project, capture_output=True, text=True, check=False)
-    assert done.returncode == 1 or "bash" in os.path.realpath(shutil.which("sh") or "")
+    sh_is_bash = subprocess.run(["sh", "-c", 'test -n "${BASH_VERSION:-}"'], check=False).returncode == 0
+    done = subprocess.run(["sh", SCRIPT, "--from", str(clone), "--dry-run"],
+                          cwd=project, capture_output=True, text=True, check=False)
+    assert done.returncode == (0 if sh_is_bash else 1)
+    if not sh_is_bash:
+        assert "run it with bash" in done.stderr
     (project / "tool").symlink_to(clone)
     done = install(project, "--from", "tool", "--dry-run", CDPATH=".")
     assert done.returncode == 0, done.stderr
