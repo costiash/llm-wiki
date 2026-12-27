@@ -1,16 +1,48 @@
 [project]
 name = "llm-wiki"
 version = "0.1.0"
-description = "A research wiki that Claude writes and maintains, for any project"
+description = "Karpathy's LLM Wiki pattern for Claude Code with independent verification, atomic commits, a hash-chained custody log, and a local browser viewer"
+readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
 dependencies = []
+keywords = [
+    "llm-wiki",
+    "claude-code",
+    "karpathy",
+    "knowledge-base",
+    "knowledge-graph",
+    "obsidian",
+    "markdown",
+    "citation-verification",
+    "local-first",
+    "rag-alternative",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Documentation",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Text Processing :: Markup :: Markdown",
+]
 
 [project.urls]
 Homepage = "https://costiash.github.io/llm-wiki/"
 Repository = "https://github.com/costiash/llm-wiki"
 Documentation = "https://github.com/costiash/llm-wiki/blob/main/docs/README.md"
 Changelog = "https://github.com/costiash/llm-wiki/blob/main/CHANGELOG.md"
+Issues = "https://github.com/costiash/llm-wiki/issues"
+Discussions = "https://github.com/costiash/llm-wiki/discussions"
 
 [dependency-groups]
 dev = [

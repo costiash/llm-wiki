@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+title: "llm-wiki"
+message: "If you use llm-wiki in your research or project, please cite it using this metadata."
+type: software
+authors:
+  - alias: "costiash"
+repository-code: "https://github.com/costiash/llm-wiki"
+url: "https://costiash.github.io/llm-wiki/"
+abstract: >-
+  Karpathy's LLM Wiki pattern for Claude Code with independent verification sessions,
+  deterministic schema checks, atomic commits, a SHA-256 hash-chained custody log,
+  Obsidian compatibility, and a zero-dependency local browser viewer.
+keywords:
+  - llm-wiki
+  - claude-code
+  - knowledge-base
+  - knowledge-graph
+  - citation-verification
+  - obsidian
+  - markdown
+  - local-first
+license: MIT
+version: "0.1.0"
+date-released: "2026-12-27"

@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a bug in the CLI, skills, hooks, verification flow, or local viewer
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: Describe the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Exact commands or skill invocations that triggered the issue.
+      placeholder: |
+        1. llm-wiki init ...
+        2. llm-wiki add ...
+        3. Output / error message
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Share your OS, Python version, Claude Code version, and `llm-wiki --version` (or `llm-wiki doctor --no-claude` output with private paths removed).
+      placeholder: |
+        - OS:
+        - Python:
+        - Claude Code:
+        - llm-wiki:
+    validations:
+      required: true

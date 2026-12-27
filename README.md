@@ -271,3 +271,10 @@ The gate expects a gitignored `leak-words.local.txt` file containing private pat
 | [docs/workflows.md](docs/workflows.md) | End-to-end sequence diagrams and flowcharts for ingest, consult, audit, guard, and recovery |
 | [docs/protocol.md](docs/protocol.md) | Concurrency contract, lock order, phi accrual detector, custody chain, and state machines |
 | [docs/doubt.md](docs/doubt.md) | Doubt score formula, decision gate, and December 2026 empirical measurements |
+
+## Community and contributing
+
+- Questions, vault setups, and workflow ideas: [GitHub Discussions](https://github.com/costiash/llm-wiki/discussions)
+- Bug reports and pull requests: [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- Vulnerability reports: [SECURITY.md](SECURITY.md)
+- Citation metadata for research use: [CITATION.cff](CITATION.cff)

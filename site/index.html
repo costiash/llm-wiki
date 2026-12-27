@@ -7,21 +7,57 @@
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <script src="theme.js"></script>
-  <title>llm-wiki: Verified research wikis for Claude Code</title>
+  <title>llm-wiki: Karpathy's LLM Wiki pattern for Claude Code</title>
   <link rel="canonical" href="https://costiash.github.io/llm-wiki/">
-  <meta name="description" content="A compounding Markdown research wiki in your repository: written by Claude, checked by separate sessions, committed atomically with a hash chain, and explorable in Obsidian or llm-wiki view.">
+  <link rel="alternate" type="text/plain" href="llms.txt" title="LLM summary">
+  <meta name="description" content="Karpathy's LLM Wiki pattern for Claude Code, where no session grades its own homework. Turns papers, web pages, and notes into a verified Markdown wiki with atomic hash-chained commits, Obsidian support, and the built-in llm-wiki view browser viewer.">
+  <meta name="keywords" content="llm-wiki, Karpathy LLM Wiki, Claude Code, Obsidian, Markdown knowledge base, knowledge graph, citation verification, RAG alternative, local-first, Python CLI">
+  <meta property="og:site_name" content="llm-wiki">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://costiash.github.io/llm-wiki/">
-  <meta property="og:title" content="llm-wiki: Verified research wikis for Claude Code">
-  <meta property="og:description" content="A research wiki that proves every claim. Atomic commits, independent verification sessions, a SHA-256 custody chain, and zero runtime dependencies.">
+  <meta property="og:title" content="llm-wiki: Karpathy's LLM Wiki pattern for Claude Code">
+  <meta property="og:description" content="A source-grounded Markdown research wiki where separate Claude sessions check every claim before atomic hash-chained commits. Works in Obsidian or llm-wiki view.">
   <meta property="og:image" content="https://costiash.github.io/llm-wiki/assets/social-preview.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
   <meta property="og:image:alt" content="llm-wiki wordmark beside interlocking cobalt verification-chain links over a framed archival folio">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="llm-wiki: Verified research wikis for Claude Code">
-  <meta name="twitter:description" content="Compounding Markdown research wikis for Claude Code with independent verification and atomic hash-chained commits.">
+  <meta name="twitter:title" content="llm-wiki: Karpathy's LLM Wiki pattern for Claude Code">
+  <meta name="twitter:description" content="Compounding Markdown research wikis for Claude Code with independent verification, atomic hash-chained commits, and a built-in localhost viewer.">
   <meta name="twitter:image" content="https://costiash.github.io/llm-wiki/assets/social-preview.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "llm-wiki",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Linux, macOS",
+    "softwareVersion": "0.1.0",
+    "url": "https://costiash.github.io/llm-wiki/",
+    "codeRepository": "https://github.com/costiash/llm-wiki",
+    "license": "https://github.com/costiash/llm-wiki/blob/main/LICENSE",
+    "programmingLanguage": "Python",
+    "description": "Karpathy's LLM Wiki pattern for Claude Code, where no session grades its own homework. Turns PDFs, web pages, and notes into a compounding Markdown wiki with independent verifier sessions, atomic commits, a SHA-256 custody chain, Obsidian support, and a built-in local browser viewer.",
+    "isBasedOn": "https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f",
+    "author": {
+      "@type": "Person",
+      "name": "costiash",
+      "url": "https://github.com/costiash"
+    },
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "featureList": [
+      "Independent Claude Code verifier session checks every draft against its raw source",
+      "Deterministic schema, frontmatter, and wikilink validation before commit",
+      "Atomic two-phase commits with crash recovery and SHA-256 hash-chained custody log",
+      "Two-session project/wiki isolation with calibrated doubt scores",
+      "Built-in zero-dependency localhost viewer (llm-wiki view) driven by .obsidian/graph.json"
+    ]
+  }
+  </script>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
@@ -82,7 +118,7 @@
         <div class="hero-copy">
           <h1 id="hero-title">A research wiki that proves every claim.</h1>
           <p class="hero-lead">
-            Feed papers, web pages, and notes into a folder of Markdown files inside your repository. Claude drafts structured pages with a link behind every claim; separate Claude sessions check each draft against its source before the tool commits atomically with a hash chain. Explore the vault in Obsidian or with the built-in <code>llm-wiki view</code> local web viewer.
+            Built on Andrej Karpathy's <a href="https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f" rel="noopener noreferrer">llm-wiki</a> idea, with the verification checks missing when run as is. Feed papers, web pages, and notes into plain Markdown inside your repository: separate Claude sessions check every draft against its source before deterministic code commits atomically with a hash chain. Explore the vault in Obsidian or with the built-in <code>llm-wiki view</code> local web viewer.
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#install">Install in your project</a>
@@ -708,10 +744,12 @@ ok      every page is as the tool wrote it</code></pre>
       <nav aria-label="Project links">
         <ul class="footer-links">
           <li><a href="https://github.com/costiash/llm-wiki" rel="noopener noreferrer">GitHub</a></li>
+          <li><a href="https://github.com/costiash/llm-wiki/discussions" rel="noopener noreferrer">Discussions</a></li>
           <li><a href="https://github.com/costiash/llm-wiki/tree/main/docs" rel="noopener noreferrer">Documentation</a></li>
           <li><a href="https://github.com/costiash/llm-wiki/blob/main/docs/protocol.md" rel="noopener noreferrer">Protocol</a></li>
           <li><a href="https://github.com/costiash/llm-wiki/blob/main/docs/doubt.md" rel="noopener noreferrer">Doubt measurements</a></li>
           <li><a href="https://github.com/costiash/llm-wiki/blob/main/CHANGELOG.md" rel="noopener noreferrer">Changelog</a></li>
+          <li><a href="llms.txt">llms.txt</a></li>
           <li><a href="https://github.com/costiash/llm-wiki/blob/main/LICENSE" rel="noopener noreferrer">MIT License</a></li>
         </ul>
       </nav>

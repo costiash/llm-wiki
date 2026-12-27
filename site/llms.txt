@@ -1,0 +1,57 @@
+# llm-wiki
+
+> Karpathy's LLM Wiki pattern for Claude Code, where no session grades its own homework. Turns PDFs, web pages, and notes into a compounding Markdown wiki inside any repository: every claim links to its source, separate verifier sessions check drafts before atomic commits, a SHA-256 hash chain records custody, and you can explore the graph in Obsidian or with the built-in `llm-wiki view` local browser viewer.
+
+- Homepage: https://costiash.github.io/llm-wiki/
+- Repository: https://github.com/costiash/llm-wiki
+- Release: v0.1.0 (MIT License, Python 3.10+, zero third-party runtime dependencies; PyYAML vendored)
+- Platforms: Linux and macOS (with Claude Code 2.1.354+ and git 2.29+)
+- Built on: Andrej Karpathy's llm-wiki idea (https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f)
+
+## Why llm-wiki differs from single-session LLM wikis and RAG
+
+- Independent verification: drafting and verification run in separate Claude Code sessions so no session grades its own output.
+- Deterministic gates before commit: schema, frontmatter, required sections, and `[[wikilink]]` resolution are checked by deterministic Python code before anything goes live.
+- Atomic transactions and custody log: commits use two-phase `tx.json` recovery and append to a SHA-256 hash-chained `.custody/ops.jsonl` ledger.
+- Two-session boundary: project sessions query and audit (`wiki/` read-only, never touching `raw/`, `.work/`, or `.custody/`) while wiki sessions ingest, verify, file, and lint.
+- Calibrated doubt score: answers ship with source links, verifier remarks, and a measured doubt score instead of bare confidence prose.
+- Native browser viewer: `llm-wiki view` serves a read-only localhost graph and Markdown reader driven by `.obsidian/graph.json`, with directional edges, 5 layout algorithms, 4 WCAG AA themes, and per-page custody provenance. Works with or without Obsidian installed.
+
+## Install in any existing project
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/costiash/llm-wiki/main/install.sh | bash
+```
+
+Dry run without writing files:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/costiash/llm-wiki/main/install.sh | bash -s -- --dry-run
+```
+
+## Core CLI commands
+
+- `llm-wiki init`: initialize a wiki folder inside a repository and configure Claude Code hooks and skills.
+- `llm-wiki add <file-or-url>`: add PDFs, Markdown, text files, or web pages into immutable `raw/`.
+- `llm-wiki view`: open the zero-dependency read-only localhost graph and page viewer.
+- `llm-wiki ask "<question>"`: ask a question answered from the wiki and checked by an independent verifier session.
+- `llm-wiki doctor`: verify vault health, hooks, and hash-chained custody log (`--no-claude` skips the live check).
+- `llm-wiki status`: show pending sources, open operations, and queued answers.
+- `llm-wiki upgrade` / `llm-wiki uninstall`: update managed files while preserving edits, or remove hooks cleanly.
+
+## Claude Code skills
+
+- Project session: `/wiki-consult`, `/wiki-audit`, `/wiki-queue`
+- Wiki session: `/wiki-ingest`, `/wiki-batch-ingest`, `/wiki-query`, `/wiki-file-reviewed`, `/wiki-lint`
+
+## Documentation
+
+- [README](https://github.com/costiash/llm-wiki/blob/main/README.md): Quickstart, viewer guide, skills, and guarantees
+- [Documentation hub](https://github.com/costiash/llm-wiki/blob/main/docs/README.md): Guided reading paths
+- [Why llm-wiki](https://github.com/costiash/llm-wiki/blob/main/docs/why-llm-wiki.md): Failure modes of chat threads and RAG, comparison matrix, and design rationale
+- [Architecture](https://github.com/costiash/llm-wiki/blob/main/docs/architecture.md): Two-session boundary, vault ERD, and package map
+- [Workflows](https://github.com/costiash/llm-wiki/blob/main/docs/workflows.md): Ingest, consult, audit, guard, and crash-recovery flowcharts
+- [Protocol](https://github.com/costiash/llm-wiki/blob/main/docs/protocol.md): Concurrency locks, phi accrual timeout detector, atomic commits, and hash chain
+- [Doubt measurements](https://github.com/costiash/llm-wiki/blob/main/docs/doubt.md): Doubt formula, gate rules, and empirical measurements
+- [Changelog](https://github.com/costiash/llm-wiki/blob/main/CHANGELOG.md): Release history
+- [Discussions](https://github.com/costiash/llm-wiki/discussions): Q&A, ideas, and vault setups

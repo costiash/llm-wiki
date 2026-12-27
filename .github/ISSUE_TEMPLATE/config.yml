@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: GitHub Discussions
+    url: https://github.com/costiash/llm-wiki/discussions
+    about: Ask questions, share your vault setup, or discuss workflow ideas.
+  - name: Documentation
+    url: https://github.com/costiash/llm-wiki/blob/main/docs/README.md
+    about: Architecture, workflows, protocol, and doubt score measurements.
+  - name: Security Advisories
+    url: https://github.com/costiash/llm-wiki/security/advisories/new
+    about: Report a security issue privately instead of opening a public issue.
