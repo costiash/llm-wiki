@@ -35,6 +35,7 @@ from llm_wiki import (
     stopping,
     tx,
     verify,
+    viewer,
 )
 from llm_wiki.ask import view as view_ask
 from llm_wiki.ask import worker
@@ -142,6 +143,12 @@ def _history(options: argparse.Namespace) -> None:
 def _locks(_: argparse.Namespace) -> None:
     held = keeper.everything_held(state.open_wiki(Path.cwd()).vault)
     print("\n".join(map(str, held)) or "nobody holds a lock: everything can begin")
+
+
+def _view(options: argparse.Namespace) -> None:
+    if not 0 <= options.port <= 65535:
+        raise WikiError("--port must be between 0 and 65535")
+    viewer.serve(state.open_wiki(Path.cwd()), host=options.host, port=options.port, open_browser=not options.no_open)
 
 
 def _status(options: argparse.Namespace) -> None:
@@ -649,13 +656,7 @@ def _commands(parser: argparse.ArgumentParser) -> None:
         added.set_defaults(run=run)
         return added
 
-    new = command("init", _init, "set up a wiki for the project in this folder")
-    new.add_argument("--dir", default=init.DEFAULT_FOLDER, metavar="<name>", help="the wiki's folder in the project")
-    new.add_argument("--name", metavar="<name>", help="what the wiki is called")
-    new.add_argument("--vault-only", action="store_true", help="only the wiki, nothing for the project's sessions")
-    new.add_argument("--yes", action="store_true", help="write the files without asking, and send nothing to Claude")
-    new.add_argument("--no-align", action="store_true", help="do not offer to let Claude propose what the wiki is for")
-    new.add_argument("--dry-run", action="store_true", help="show the plan and stop")
+    _init_options(command("init", _init, "set up a wiki for the project in this folder"))
     newer = command("upgrade", _upgrade, "bring the files of the tool in this wiki to the version of this command")
     newer.add_argument("--with-project", action="store_true",
                        help="also set up the project's side, for a wiki that was made without it")
@@ -672,6 +673,7 @@ def _commands(parser: argparse.ArgumentParser) -> None:
     now = command("status", _status, "say what is in the wiki and what is open")
     now.add_argument("--session", action="store_true", help="for the start of a Claude session: never fails")
     command("locks", _locks, "say who works on the wiki right now, since when, and how that ends")
+    _view_options(command("view", _view, "open a read-only local web viewer using .obsidian/ graph settings"))
     then = command("history", _history, "say how a page came to be, and what was done in the wiki")
     then.add_argument("name", nargs="?", metavar="<page, source or id>", help="without it: the last steps")
     then.add_argument("--last", type=int, default=20, metavar="<n>", help="how many steps to show (20)")
@@ -700,6 +702,21 @@ def _commands(parser: argparse.ArgumentParser) -> None:
         "--affirmed", choices=["yes", "no"], required=True,
         help="a reader who does not know the focus question cannot guess it from the pages about the sources")
     _guard_options(command("guard", _guard, "answer the hooks of Claude Code; nothing for people"))
+
+
+def _init_options(new: argparse.ArgumentParser) -> None:
+    new.add_argument("--dir", default=init.DEFAULT_FOLDER, metavar="<name>", help="the wiki's folder in the project")
+    new.add_argument("--name", metavar="<name>", help="what the wiki is called")
+    new.add_argument("--vault-only", action="store_true", help="only the wiki, nothing for the project's sessions")
+    new.add_argument("--yes", action="store_true", help="write the files without asking, and send nothing to Claude")
+    new.add_argument("--no-align", action="store_true", help="do not offer to let Claude propose what the wiki is for")
+    new.add_argument("--dry-run", action="store_true", help="show the plan and stop")
+
+
+def _view_options(view: argparse.ArgumentParser) -> None:
+    view.add_argument("--host", default="127.0.0.1", metavar="<host>", help="interface to bind (127.0.0.1)")
+    view.add_argument("--port", type=int, default=0, metavar="<port>", help="port to listen on (0 picks a free port)")
+    view.add_argument("--no-open", action="store_true", help="do not open the browser automatically")
 
 
 def _guard_options(guard: argparse.ArgumentParser) -> None:

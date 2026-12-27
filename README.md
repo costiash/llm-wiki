@@ -9,7 +9,7 @@ A source-grounded research wiki for your project that Claude writes, an independ
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776ab)
 [![CI](https://github.com/costiash/llm-wiki/actions/workflows/ci.yml/badge.svg)](https://github.com/costiash/llm-wiki/actions/workflows/ci.yml)
 
-It is a command-line tool and a set of skills for [Claude Code](https://claude.com/claude-code). The wiki is a folder of Markdown files that works directly in [Obsidian](https://obsidian.md).
+It is a command-line tool and a set of skills for [Claude Code](https://claude.com/claude-code). The wiki is a folder of Markdown files that works directly in [Obsidian](https://obsidian.md), or in your browser without installing Obsidian via `llm-wiki view`.
 
 > v0.1.0, under the [MIT license](LICENSE). Worked with on Linux; on macOS the automatic tests pass, but nobody has worked with it there yet.
 
@@ -44,22 +44,28 @@ For the full rationale and a comparison with chat threads, vector RAG, and manua
 
 The installer checks git, Python, and the version of Claude Code. In a wiki, `llm-wiki doctor` also checks that you are signed in and verifies the two reader programs.
 
-### Install
+### Install in an existing project
 
-From your project folder:
+Run the installer **from the root of your existing project** (git repo or plain folder):
 
 ```bash
+cd /path/to/your-project
 curl -fsSL https://raw.githubusercontent.com/costiash/llm-wiki/main/install.sh | bash
 ```
 
-This needs a public repository with a release. Until there is one, or if yours is private, install from a clone (`gh` must be signed in):
+This needs a public repository with a release. Until there is one, or when installing from a clone (`gh` must be signed in for private repos):
 
 ```bash
 gh repo clone costiash/llm-wiki ~/llm-wiki-clone
+cd /path/to/your-project
 bash ~/llm-wiki-clone/install.sh --from ~/llm-wiki-clone
 ```
 
-The installer puts the tool into `~/.local/share/llm-wiki` and links its command into `~/.local/bin`. It shows every file it would write in your project and asks before writing. It uses no `sudo` and edits no shell startup file.
+What this does inside your existing project:
+
+- Installs the CLI once to `~/.local/share/llm-wiki` and symlinks `~/.local/bin/llm-wiki` (no `sudo`, never edits your shell startup files).
+- Creates `llm-wiki/` for the vault and merges the project-side skills, rules, and guard hook into `.claude/` (preserving your existing `.claude/settings.json` entries and leaving your project source code untouched).
+- Prints the exact plan of every file it would create before writing anything; pass `--dry-run` to inspect the plan without writing a single byte.
 
 It also offers to let Claude propose what the wiki is for. For that it sends Claude a profile of your project: its name, languages and file counts, document names and headings, names and descriptions from package files, candidate source filenames, and the openings of `README.md`, `CLAUDE.md`, and `AGENTS.md`. It also lists your Claude skills, rules, and any Obsidian vault. Anything that looks like a secret is stripped out. It asks first: `s` shows the full profile, and you can decline.
 
@@ -71,7 +77,16 @@ It also offers to let Claude propose what the wiki is for. For that it sends Cla
 | `--no-align` | do not offer the proposal |
 | `--yes` | do not ask; nothing is sent to Claude |
 
-With `curl`, pass options after `bash -s --`. For another project later, run `llm-wiki init` there; it accepts the same options.
+With `curl`, pass options after `bash -s --` (for example `curl ... | bash -s -- --dry-run`).
+
+**Adding a wiki to another existing project later:** once `llm-wiki` is installed, you do not need `install.sh` again. Step into any other project folder and run:
+
+```bash
+cd /path/to/another-project
+llm-wiki init
+```
+
+`llm-wiki init` accepts the same options above (plus `--name <name>`).
 
 ### First five minutes
 
@@ -94,6 +109,35 @@ With `curl`, pass options after `bash -s --`. For another project later, run `ll
    ```text
    /wiki-consult Does cold proofing make rye bread less sour?
    ```
+
+5. Explore the graph, backlinks, and custody provenance in your browser (no Obsidian installation required):
+
+   ```bash
+   llm-wiki view
+   ```
+
+## Built-in localhost viewer (`llm-wiki view`)
+
+Every vault works directly in [Obsidian](https://obsidian.md), and `llm-wiki` also ships a zero-dependency read-only web viewer driven by your vault's `.obsidian/graph.json`, `.obsidian/core-plugins.json`, and `.obsidian/app.json`.
+
+![llm-wiki local viewer in dark mode showing the slide-in Explorer, interactive citation graph with directional connectivity edges, and Page Reader](assets/viewer-dark-reader.png)
+
+Run it from either your project folder or inside `llm-wiki/`:
+
+```bash
+llm-wiki view                      # pick a free loopback port and open your browser
+llm-wiki view --port 8765          # bind to a specific localhost port
+llm-wiki view --no-open            # print the URL without launching a browser
+```
+
+![llm-wiki Graph Studio in dark mode showing Cluster Gravity on an archival grid with live physics sliders](assets/viewer-dark-studio.png)
+
+- **Obsidian config native:** reads `.obsidian/graph.json` (`colorGroups`, `search` filter, physics defaults) and falls back cleanly to `graph.default.json` or built-in defaults.
+- **Directional connectivity edges:** distinguishes outgoing citations, incoming backlinks, mutual citations, and unresolved links with curved or straight edges, 1-hop / 2-hop / all-equal focus modes, directional arrowheads, and non-overlapping halo labels.
+- **Five gravity and layout algorithms:** switch live between **Obsidian Force**, **Cluster Gravity**, **Radial Hub**, **Knowledge Layers** (`Source` -> `Entity`/`Methodology` -> `Concept` -> `Derived`), and **Chord Ring**, with live Center Gravity, Repel, Link Strength, and Link Distance sliders plus one-click reset back to `.obsidian/graph.json`.
+- **Surface themes and backdrops:** four WCAG AA themes (`Archival Paper`, `Warm Vellum`, `Midnight Ink`, `Obsidian Graphite`) paired with four world-space canvas backdrops (`Dot matrix`, `Archival grid`, `Radial stage`, `Clean sheet`).
+- **Slide-in / slide-out workspace:** tuck or reveal the **Explorer** (`[`), **Page Reader** (`]` with Markdown rendering, clickable `[[wikilinks]]`, backlinks, outline, properties, and per-page custody provenance), **Graph Studio** (`g`), and ranked **Quick open** (`/` or `Ctrl+K`).
+- **Strictly read-only and live:** binds to `127.0.0.1` by default, rejects non-loopback `Host` headers, never exposes `raw/` or `.work/`, and automatically refreshes whenever new pages commit.
 
 ## How a vault is laid out
 
@@ -150,6 +194,7 @@ Run these from either the project folder or the wiki folder:
 | `llm-wiki doctor` | check dependencies, Claude sign-in, custody chain, and reader tools |
 | `llm-wiki doctor --no-claude` | run `doctor` without starting a Claude session |
 | `llm-wiki locks` | show who holds a lock right now, since when, and how it ends |
+| `llm-wiki view` | open a read-only local web viewer driven by `.obsidian/` graph settings |
 | `llm-wiki history <page>` | trace how a page came to be, which models wrote and checked it, and what changed |
 | `llm-wiki recover` | undo or finish a write left behind by a crash |
 | `llm-wiki op abandon --op <id> --reason <text>` | close an abandoned chat operation so new work can begin |

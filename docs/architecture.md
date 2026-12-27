@@ -261,6 +261,7 @@ The source lives in `src/llm_wiki/` with zero third-party runtime dependencies (
 | `install/` | Setup and lifecycle: `init.py`, `upgrade.py`, `uninstall.py`, `adopt.py`, `align.py`, `bundle.py`, `doctor.py`, `files.py`, `merge.py`, `observe.py`, `project.py` |
 | `lint/` | Drift detection and repair: `passes.py`, `detect.py`, `findings.py`, `apply.py`, `guidance.py`, `links.py` |
 | `readers/` | Source extraction: `pdf.py` (LiteParse), `web.py` (trafilatura), `text.py` |
+| `viewer/` | Read-only localhost web visualizer reading `.obsidian/` configs: `__init__.py`, `data.py`, `server.py`, `html.py`, `styles.py`, `app.py` |
 | `_vendor/yaml/` | Vendored PyYAML so the bundled zipapp runs on bare Python 3.10+ |
 
 Templates copied into projects and vaults by `llm-wiki init` and `llm-wiki upgrade` live in `template/project/` and `template/vault/`.

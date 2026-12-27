@@ -11,5 +11,6 @@ The first version (MIT-licensed; automatic tests pass on Linux and macOS, worked
 - answer questions from the project (`/wiki-consult`, `/wiki-audit`), with a second session that checks each answer and whose small remarks come with it (`docs/doubt.md`), manage queued answers (`/wiki-queue`), and ask inside the wiki (`/wiki-query`), where an answer is checked when it is filed
 - file checked answers (`/wiki-file-reviewed`), and find and repair what went wrong over time (`/wiki-lint`)
 - show what is open (`llm-wiki status`), recover an interrupted write (`llm-wiki recover`), tell how a page came to be step by step (`llm-wiki history`), and show who works on the wiki right now (`llm-wiki locks`)
+- browse the knowledge graph, backlinks, and per-page custody in a read-only local web viewer driven by `.obsidian/` configs (`llm-wiki view`)
 - keep Claude sessions from changing the wiki past the tool, and tell you after a shell command if something did
 - take over the pages of an older wiki (`llm-wiki adopt`)
