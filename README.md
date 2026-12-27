@@ -19,9 +19,16 @@ It is a command-line tool and a set of skills for [Claude Code](https://claude.c
 
 ## Why llm-wiki exists
 
-Long-lived research breaks in chat threads and unverified RAG pipelines. Answers evaporate, claims drift away from the sources they came from, and nobody notices when an old summary contradicts a newer paper.
+Long-lived research breaks in chat threads and unverified RAG pipelines. Answers evaporate, claims drift away from their sources, and nobody notices when an old summary contradicts a newer paper.
 
-`llm-wiki` turns papers, web pages, and notes into compounding Markdown pages where every claim links to a source. Separate Claude sessions check drafts against the originals before anything goes live, and every write is atomic and recorded in a hash-chained log. There are zero runtime dependencies outside the Python standard library (with PyYAML vendored inside the tool).
+Single-session LLM wikis fail in a quieter way: they look great on the first three papers and drift by the thirtieth because the same model session drafts and grades its own pages, partial runs leave broken links, and nobody can tell which claim still matches its source.
+
+`llm-wiki` treats the LLM as an untrusted drafter, not an authority:
+
+- **No session grades its own homework.** One Claude session drafts in staging, deterministic Python checks frontmatter and `[[wikilinks]]`, and a separate verifier session checks each draft against the immutable original in `raw/` before anything goes live.
+- **Systems guarantees, not prompt wishes.** Writes use two-phase atomic commits (`tx.json`) with crash recovery, lock ordering, stalled-session detection, and a SHA-256 hash-chained custody log (`.custody/ops.jsonl`).
+- **Measured doubt instead of confidence prose.** Checked answers ship with source links, verifier remarks, and an empirically calibrated doubt score ([docs/doubt.md](docs/doubt.md)).
+- **Plain Markdown and zero lock-in.** Zero third-party runtime dependencies (PyYAML vendored), native Obsidian compatibility, and a built-in browser viewer (`llm-wiki view`) so your vault stays usable even if you stop using the tool.
 
 ```mermaid
 flowchart LR
