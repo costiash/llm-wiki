@@ -407,7 +407,8 @@ def test_the_bundle_is_the_same_every_time_and_holds_the_licence(
     assert bundle.build() == first
     names = zipfile.ZipFile(io.BytesIO(first)).namelist()
     assert "llm_wiki/_vendor/yaml/LICENSE" in names
-    assert "llm_wiki/guard.py" in names
+    assert "llm_wiki/guard/__init__.py" in names
+    assert "llm_wiki/guard/tables.py" in names
     assert not [name for name in names if "__pycache__" in name or name.endswith(".pyc")]
 
 

@@ -572,6 +572,7 @@
 
   .hero-grid {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-6);
     align-items: center;
   }
@@ -742,6 +743,7 @@
 
   .vault-split {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-6);
     align-items: start;
   }
@@ -814,6 +816,8 @@
 
   .vault-detail-col {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-inline-size: 0;
     gap: var(--space-4);
     padding-block-start: var(--space-2);
   }
@@ -859,6 +863,8 @@
   }
 
   .code-block {
+    min-inline-size: 0;
+    max-inline-size: 100%;
     background: var(--well);
     border-radius: var(--radius-sm);
     padding: var(--space-4);
@@ -951,6 +957,7 @@
     list-style: none;
     padding: 0;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
   }
 
@@ -1068,6 +1075,7 @@
   /* Band 3: Doubt Score Lab */
   .doubt-grid {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-7);
     align-items: start;
   }
@@ -1235,6 +1243,8 @@
 
   .doubt-evidence-col {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-inline-size: 0;
     gap: var(--space-5);
   }
 
@@ -1264,6 +1274,8 @@
 
   .evidence-block {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-inline-size: 0;
     gap: var(--space-3);
   }
 
@@ -1283,7 +1295,7 @@
     border-collapse: collapse;
     font-size: var(--text-meta);
     font-variant-numeric: tabular-nums;
-    min-inline-size: 32rem;
+    min-inline-size: 26rem;
   }
 
   .compact-table {
@@ -1334,6 +1346,7 @@
   /* Band 4: Protocol Spread */
   .protocol-grid {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-6);
     align-items: start;
   }
@@ -1394,6 +1407,7 @@
   /* Band 5: Install Composer & Skills */
   .install-grid {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-6);
     align-items: start;
   }
@@ -1510,11 +1524,14 @@
   }
 
   .cmd-output-wrap {
+    min-inline-size: 0;
+    max-inline-size: 100%;
     background: var(--sheet);
     border-radius: var(--radius-sm);
     border-inline-start: 4px solid var(--accent-desk);
     padding: var(--space-4);
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
   }
 
@@ -1639,7 +1656,7 @@
     }
 
     .doubt-grid {
-      grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+      grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.12fr);
       gap: var(--space-7);
     }
 

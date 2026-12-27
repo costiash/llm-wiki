@@ -255,7 +255,7 @@ The source lives in `src/llm_wiki/` with zero third-party runtime dependencies (
 | `audit.py`, `audit_page.py`, `audit_style.py` | Multi-question audit orchestration, evidence assembly, static HTML report rendering |
 | `child.py`, `session.py`, `liveness.py`, `stopping.py`, `background.py`, `reading.py`, `programs.py`, `shell.py`, `scopes.py`, `yamlio.py` | Subprocess sessions, `LLM_WIKI_SESSIONS` tracking, phi accrual detector, signal handling |
 | `hook.py`, `watch.py` | Claude Code `PreToolUse` / `PostToolUse` entry points and post-command stat/hash watcher |
-| `guard/` | Pre-command shell and file-access guard subpackage: `__init__.py`, `tables.py`, `model.py`, `helpers.py`, `places.py`, `project.py`, `commands.py`, `effects.py`, `words.py` |
+| `guard/` | Pre-command shell and file-access guard subpackage: `__init__.py`, `tables.py`, `model.py`, `helpers.py`, `places.py`, `project.py`, `commands.py`, `effects.py`, `words.py`, `expansions.py` |
 | `ask/` | External consult pipeline: `doubt.py`, `draft.py`, `record.py`, `view.py`, `worker.py` |
 | `batch/` | Unattended multi-source ingest: `driver.py`, `record.py`, `view.py` |
 | `install/` | Setup and lifecycle: `init.py`, `upgrade.py`, `uninstall.py`, `adopt.py`, `align.py`, `bundle.py`, `doctor.py`, `files.py`, `merge.py`, `observe.py`, `project.py` |
